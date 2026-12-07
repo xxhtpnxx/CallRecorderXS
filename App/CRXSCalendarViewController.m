@@ -36,7 +36,7 @@ API_AVAILABLE(ios(16.0))
     }
 
     UIView *calView;
-    if (@available(iOS 16.0, *)) {
+    if (NSClassFromString(@"UICalendarView")) {   // iOS 16+ (không dùng @available để khỏi cần compiler-rt)
         UICalendarView *cv = [UICalendarView new];
         cv.calendar = cal;
         cv.locale = [NSLocale localeWithLocaleIdentifier:@"vi_VN"];
