@@ -64,6 +64,8 @@ jobs:
           V=${SDK#iPhoneOS}; V=${V%.sdk}
           echo "SDK version $V"
           make --version | head -1
+          # Phiên bản tăng theo số lần build để Sileo/Filza cài đè được
+          sed -i '' "s/^Version: .*/Version: 1.0.${{ github.run_number }}/" control
           set +e
           make package FINALPACKAGE=1 TARGET="iphone:clang:${V}:15.0" 2>&1 | tee build.log
           rc=${PIPESTATUS[0]}
