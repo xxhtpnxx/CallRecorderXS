@@ -23,6 +23,7 @@
 @property (nonatomic, assign) BOOL knownContact;
 @property (nonatomic, assign) BOOL recording;
 @property (nonatomic, assign) double startMs;
+@property (nonatomic, copy)   NSString *voipID;
 @end
 @implementation CRXSCall @end
 
@@ -158,6 +159,26 @@ static id CRXSValue(id obj, NSString *key) {
                                                                 keysToFetch:keys error:nil];
         NSString *n = cs.count ? [CNContactFormatter stringFromContact:cs.firstObject style:CNContactFormatterStyleFullName] : nil;
         if (n.length) { c.name = n; c.knownContact = YES; }
+    } @catch (__unused id e) {}
+}
+
+// VoIP (Zalo…): handle là ID nội bộ -> tìm số qua số đã gắn tay hoặc danh bạ theo tên
+- (void)resolveVoipNumber:(CRXSCall *)c {
+    if ([c.bundleID isEqualToString:@"telephony"] || CRXSLooksLikePhone(c.number)) return;
+    c.voipID = c.number;
+    c.number = @"";
+    NSDictionary *map = CRXSPrefs()[kVoipNumbers];
+    NSString *byID = c.voipID.length ? map[[NSString stringWithFormat:@"%@|%@", c.bundleID, c.voipID]] : nil;
+    NSString *byName = c.name.length ? map[[NSString stringWithFormat:@"%@|%@", c.bundleID, c.name]] : nil;
+    if (byID.length || byName.length) { c.number = byID.length ? byID : byName; return; }
+    if (!c.name.length) return;
+    @try {
+        NSArray *keys = @[CNContactPhoneNumbersKey];
+        NSArray *cs = [[CNContactStore new] unifiedContactsMatchingPredicate:[CNContact predicateForContactsMatchingName:c.name]
+                                                                keysToFetch:keys error:nil];
+        CNLabeledValue *lv = [cs.firstObject phoneNumbers].firstObject;
+        NSString *num = [lv.value stringValue];
+        if (num.length) { c.number = num; CRXSLog(@"VoIP %@ -> %@ (danh bạ)", c.name, num); }
     } @catch (__unused id e) {}
 }
 
@@ -467,6 +488,7 @@ fail:
         }
         [self fillFromContacts:c];
     }
+    [self resolveVoipNumber:c];
     if (!c.name.length) c.name = c.number ?: @"";
     NSDictionary *p = CRXSPrefs();
     NSFileManager *fm = NSFileManager.defaultManager;
@@ -512,7 +534,7 @@ fail:
     [idx insertObject:[@{ rID: recID, rFile: file, rName: c.name ?: @"",
                           rNumber: c.number ?: @"", rSource: c.bundleID ?: @"telephony",
                           rOutgoing: @(c.outgoing), rDate: date, rDuration: @(round(callSec)),
-                          rSize: @(size), rStarred: @NO, rNote: @"" } mutableCopy] atIndex:0];
+                          rSize: @(size), rStarred: @NO, rNote: @"", rVoipID: c.voipID ?: @"" } mutableCopy] atIndex:0];
     CRXSSaveIndex(idx);
     CRXSLog(@"đã lưu %@ (%.0fs, %llu bytes, %lu luồng)", file, callSec, size, (unsigned long)sel.count);
     [self applyRetention];

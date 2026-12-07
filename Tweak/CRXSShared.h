@@ -80,3 +80,7 @@ void CRXSLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1, 2);
 #define rSize      @"size"
 #define rStarred   @"starred"
 #define rNote      @"note"
+#define rVoipID    @"voipID"     // ID nội bộ của Zalo/Messenger… (không phải số)
+
+// Gắn số cho người gọi VoIP: tweak tự áp dụng cho các cuộc gọi sau
+#define kVoipNumbers @"voipNumbers"   // { "bundle|voipID hoặc bundle|tên" : "0912…" }

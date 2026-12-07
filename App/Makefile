@@ -6,7 +6,7 @@ include $(THEOS)/makefiles/common.mk
 
 APPLICATION_NAME = CRXSApp
 CRXSApp_FILES = main.m CRXSAppDelegate.m CRXSListViewController.m CRXSPlayerViewController.m CRXSSettingsViewController.m CRXSAppPickerViewController.m CRXSCalendarViewController.m CRXSSharedApp.m
-CRXSApp_FRAMEWORKS = UIKit AVFoundation LocalAuthentication
+CRXSApp_FRAMEWORKS = UIKit AVFoundation LocalAuthentication Contacts
 CRXSApp_CFLAGS = -fobjc-arc -I../Tweak -Wno-deprecated-declarations -Wno-error -Wno-unguarded-availability-new -Wno-undeclared-selector
 CRXSApp_CODESIGN_FLAGS = -Sentitlements.plist
 

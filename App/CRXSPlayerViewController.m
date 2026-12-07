@@ -51,7 +51,8 @@
     info.textAlignment = NSTextAlignmentCenter;
     info.textColor = UIColor.secondaryLabelColor;
     info.text = [NSString stringWithFormat:@"%@ %@ · %@\n%@ · %@ · %@",
-                 [r[rOutgoing] boolValue] ? @"Gọi đi" : @"Gọi đến", r[rNumber], CRXSSourceName(r[rSource]),
+                 [r[rOutgoing] boolValue] ? @"Gọi đi" : @"Gọi đến",
+                 CRXSLooksLikePhone(r[rNumber]) ? r[rNumber] : @"(chưa có số)", CRXSSourceName(r[rSource]),
                  [df stringFromDate:r[rDate]], CRXSFormatDuration([r[rDuration] doubleValue]),
                  CRXSFormatSize([r[rSize] unsignedLongLongValue])];
 
@@ -90,7 +91,35 @@
     self.noteV.layer.cornerRadius = 10;
     [self.noteV.heightAnchor constraintEqualToConstant:120].active = YES;
 
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[info, self.slider, times, ctrls, noteT, self.noteV]];
+    NSMutableArray *items = [NSMutableArray arrayWithObject:info];
+    if (![r[rSource] isEqualToString:@"telephony"]) {
+        // Zalo/Messenger…: mở đúng cuộc trò chuyện + gắn số
+        UIButtonConfiguration *c1 = [UIButtonConfiguration tintedButtonConfiguration];
+        c1.title = CRXSOpenAppTitle(r);
+        c1.image = [UIImage systemImageNamed:@"bubble.left.and.bubble.right.fill"];
+        c1.imagePadding = 6;
+        UIButton *open = [UIButton buttonWithConfiguration:c1 primaryAction:[UIAction actionWithHandler:^(UIAction *a) {
+            CRXSOpenInApp(self, self.record);
+        }]];
+        UIButtonConfiguration *c2 = [UIButtonConfiguration tintedButtonConfiguration];
+        c2.title = CRXSLooksLikePhone(r[rNumber]) ? @"Sửa số" : @"Gắn số";
+        c2.image = [UIImage systemImageNamed:@"number"];
+        c2.imagePadding = 6;
+        __weak typeof(self) ws = self;
+        __weak UILabel *winfo = info;
+        UIButton *assign = [UIButton buttonWithConfiguration:c2 primaryAction:[UIAction actionWithHandler:^(UIAction *a) {
+            CRXSAssignNumber(ws, ws.record, ^(NSString *n) {
+                NSMutableDictionary *m = [ws.record mutableCopy]; m[rNumber] = n; ws.record = m;
+                winfo.text = [winfo.text stringByReplacingOccurrencesOfString:@"(chưa có số)" withString:n.length ? n : @"(chưa có số)"];
+            });
+        }]];
+        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[open, assign]];
+        row.distribution = UIStackViewDistributionFillEqually;
+        row.spacing = 10;
+        [items addObject:row];
+    }
+    [items addObjectsFromArray:@[self.slider, times, ctrls, noteT, self.noteV]];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:items];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 16;
     [stack setCustomSpacing:4 afterView:self.slider];

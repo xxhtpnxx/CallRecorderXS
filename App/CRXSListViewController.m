@@ -3,6 +3,8 @@
 #import "CRXSSettingsViewController.h"
 #import "CRXSShared.h"
 #import <AVFoundation/AVFoundation.h>
+#import <Contacts/Contacts.h>
+#import <objc/message.h>
 #import "CRXSAppPickerViewController.h"
 #import "CRXSCalendarViewController.h"
 
@@ -178,6 +180,105 @@ NSString *CRXSFormatSize(unsigned long long b) {
 }
 
 @end
+
+#pragma mark - VoIP: số & mở app
+
+#define kZaloBundle @"vn.com.vng.zingalo"
+
+NSString *CRXSContactPhoneForName(NSString *name) {
+    if (name.length < 2) return nil;
+    @try {
+        NSArray *cs = [[CNContactStore new] unifiedContactsMatchingPredicate:[CNContact predicateForContactsMatchingName:name]
+                                                                keysToFetch:@[CNContactPhoneNumbersKey] error:nil];
+        CNLabeledValue *lv = [cs.firstObject phoneNumbers].firstObject;
+        return [lv.value stringValue];
+    } @catch (__unused id e) { return nil; }
+}
+
+NSString *CRXSVoipIDOf(NSDictionary *r) {
+    if ([r[rVoipID] length]) return r[rVoipID];
+    NSString *n = r[rNumber];
+    return (n.length && !CRXSLooksLikePhone(n)) ? n : nil;   // bản ghi cũ: số chính là ID
+}
+
+NSString *CRXSOpenAppTitle(NSDictionary *r) {
+    NSString *src = r[rSource];
+    if ([src isEqualToString:@"telephony"]) return nil;
+    NSString *n = CRXSSourceName(src);
+    return [@"Mở " stringByAppendingString:n];
+}
+
+static NSString *CRXSIntl(NSString *num) {      // 0912… -> 84912…
+    NSString *d = CRXSDigits(num);
+    if ([d hasPrefix:@"+"]) d = [d substringFromIndex:1];
+    if ([d hasPrefix:@"0"]) d = [@"84" stringByAppendingString:[d substringFromIndex:1]];
+    return d;
+}
+
+void CRXSOpenInApp(UIViewController *host, NSDictionary *r) {
+    NSString *src = r[rSource];
+    NSString *num = CRXSLooksLikePhone(r[rNumber]) ? r[rNumber] : nil;
+    NSURL *url = nil;
+    if ([src isEqualToString:kZaloBundle])
+        url = [NSURL URLWithString:num ? [@"https://zalo.me/" stringByAppendingString:CRXSDigits(num)] : @"zalo://"];
+    else if ([src isEqualToString:@"net.whatsapp.WhatsApp"] && num)
+        url = [NSURL URLWithString:[@"https://wa.me/" stringByAppendingString:CRXSIntl(num)]];
+    else if ([src isEqualToString:@"com.viber"] && num)
+        url = [NSURL URLWithString:[@"viber://chat?number=%2B" stringByAppendingString:CRXSIntl(num)]];
+    else if ([src isEqualToString:@"telephony"] && num)
+        url = [NSURL URLWithString:[@"tel://" stringByAppendingString:CRXSDigits(num)]];
+
+    if (url) {
+        [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL ok) {
+            if (!ok && [src isEqualToString:kZaloBundle])
+                [UIApplication.sharedApplication openURL:[NSURL URLWithString:@"zalo://"] options:@{} completionHandler:nil];
+        }];
+        return;
+    }
+    // Không có link riêng: mở app theo bundle ID
+    Class WS = NSClassFromString(@"LSApplicationWorkspace");
+    id ws = ((id (*)(id, SEL))objc_msgSend)(WS, NSSelectorFromString(@"defaultWorkspace"));
+    ((BOOL (*)(id, SEL, NSString *))objc_msgSend)(ws, NSSelectorFromString(@"openApplicationWithBundleID:"), src);
+}
+
+void CRXSAssignNumber(UIViewController *host, NSDictionary *r, void (^done)(NSString *)) {
+    NSString *name = r[rName];
+    NSString *suggest = CRXSLooksLikePhone(r[rNumber]) ? r[rNumber] : CRXSContactPhoneForName(name);
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Gắn số điện thoại"
+        message:[NSString stringWithFormat:@"%@ (%@)\nÁp dụng cho mọi cuộc gọi của người này, kể cả sau này.", name ?: @"", CRXSSourceName(r[rSource])]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f) {
+        f.keyboardType = UIKeyboardTypePhonePad;
+        f.placeholder = @"0912 345 678";
+        f.text = suggest;
+        f.clearButtonMode = UITextFieldViewModeAlways;
+    }];
+    [a addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Lưu" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        NSString *num = [a.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] ?: @"";
+        NSString *src = r[rSource], *vid = CRXSVoipIDOf(r);
+        // 1) cập nhật mọi bản ghi của cùng người (cùng ID hoặc cùng tên + cùng app)
+        NSMutableArray *idx = CRXSLoadIndex();
+        for (NSMutableDictionary *d in idx) {
+            if (![d[rSource] isEqualToString:src]) continue;
+            NSString *dvid = CRXSVoipIDOf(d);
+            BOOL same = (vid.length && [dvid isEqualToString:vid]) || (name.length && [d[rName] isEqualToString:name]);
+            if (!same) continue;
+            if (dvid.length && ![d[rVoipID] length]) d[rVoipID] = dvid;
+            d[rNumber] = num;
+        }
+        CRXSSaveIndex(idx);
+        // 2) nhớ cho các cuộc gọi sau
+        NSMutableDictionary *p = [CRXSPrefs() mutableCopy];
+        NSMutableDictionary *map = [p[kVoipNumbers] mutableCopy] ?: [NSMutableDictionary dictionary];
+        if (vid.length) map[[NSString stringWithFormat:@"%@|%@", src, vid]] = num;
+        if (name.length) map[[NSString stringWithFormat:@"%@|%@", src, name]] = num;
+        p[kVoipNumbers] = map;
+        CRXSSavePrefs(p);
+        if (done) done(num);
+    }]];
+    [host presentViewController:a animated:YES completion:nil];
+}
 
 #pragma mark - Chia sẻ
 
@@ -747,6 +848,20 @@ static UIImage *CRXSChipIcon(UIImage *img) {
         }];
     share.backgroundColor = UIColor.systemBlueColor;
     NSMutableArray *acts = [NSMutableArray arrayWithObject:share];
+    if (![r[rSource] isEqualToString:@"telephony"]) {
+        UIContextualAction *num = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Gắn số"
+            handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+                done(YES);
+                dispatch_async(dispatch_get_main_queue(), ^{ CRXSAssignNumber(self, r, ^(NSString *n) { [self reload]; }); });
+            }];
+        num.backgroundColor = UIColor.systemIndigoColor;
+        UIContextualAction *open = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+            title:CRXSSourceNameIn(self.sources, r[rSource])
+            handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) { done(YES); CRXSOpenInApp(self, r); }];
+        open.backgroundColor = UIColor.systemTealColor;
+        [acts insertObject:open atIndex:0];
+        [acts addObject:num];
+    }
     if ([r[rSource] isEqualToString:@"telephony"] && CRXSDigits(r[rNumber]).length) {
         UIContextualAction *call = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Gọi lại"
             handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
