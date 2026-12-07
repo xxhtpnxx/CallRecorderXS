@@ -3,6 +3,8 @@
 #import <CallKit/CallKit.h>
 #import <AudioToolbox/AudioToolbox.h>
 #include <glob.h>
+#include <sqlite3.h>
+#import <Contacts/Contacts.h>
 #include <math.h>
 #include <float.h>
 #define kChunk 4096
@@ -83,16 +85,28 @@ static id CRXSValue(id obj, NSString *key) {
     id center = [TUCallCenter respondsToSelector:@selector(sharedInstance)]
                     ? [TUCallCenter performSelector:@selector(sharedInstance)] : nil;
     NSArray *tuCalls = CRXSValue(center, @"currentCalls");
+    if (!tuCalls.count) tuCalls = CRXSValue(center, @"currentAudioAndVideoCalls");
+    NSString *want = c.uuid.UUIDString;
+    id match = nil;
     for (id tu in tuCalls) {
-        NSString *uid = CRXSValue(tu, @"callUUID");
-        if (![uid isEqualToString:c.uuid.UUIDString]) continue;
+        for (NSString *k in @[@"callUUID", @"uniqueProxyIdentifier", @"uniqueProxyIdentifierUUID"]) {
+            id v = CRXSValue(tu, k);
+            NSString *str = [v isKindOfClass:NSUUID.class] ? [v UUIDString] : v;
+            if ([str isKindOfClass:NSString.class] && [str caseInsensitiveCompare:want] == NSOrderedSame) match = tu;
+        }
+    }
+    if (!match && tuCalls.count == 1) match = tuCalls.firstObject;   // chỉ có 1 cuộc gọi: chắc chắn là nó
+    if (!match) CRXSLog(@"không khớp TUCall cho %@ (%lu cuộc)", want, (unsigned long)tuCalls.count);
+    for (id tu in match ? @[match] : @[]) {
 
         id provider = CRXSValue(tu, @"provider");
         NSString *pb = CRXSValue(provider, @"bundleIdentifier");
         BOOL tel = [CRXSValue(provider, @"isTelephonyProvider") boolValue] || [pb isEqualToString:kTelephonyBundle];
-        c.bundleID = tel ? @"telephony" : (pb ?: @"unknown");
+        if (!pb.length) tel = YES;   // không rõ provider -> coi là cuộc gọi SIM
+        c.bundleID = tel ? @"telephony" : pb;
 
         c.number = CRXSValue(CRXSValue(tu, @"handle"), @"value") ?: @"";
+        if (!c.number.length) c.number = CRXSValue(tu, @"destinationID") ?: @"";
         NSString *dn = CRXSValue(tu, @"displayName");
         c.name = dn.length ? dn : c.number;
         c.outgoing = [CRXSValue(tu, @"isOutgoing") boolValue];
@@ -107,6 +121,44 @@ static id CRXSValue(id obj, NSString *key) {
         return YES;
     }
     return NO;
+}
+
+#pragma mark - Bổ sung số/tên từ Lịch sử cuộc gọi & Danh bạ
+
+- (void)fillFromHistory:(CRXSCall *)c {
+    sqlite3 *db = NULL;
+    const char *path = "/var/mobile/Library/CallHistoryDB/CallHistory.storedata";
+    if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, NULL) != SQLITE_OK) { if (db) sqlite3_close(db); return; }
+    double ref = c.startMs / 1000.0 - 978307200.0; // Core Data dùng mốc 2001
+    const char *sql = "SELECT ZADDRESS, ZNAME, ZORIGINATED FROM ZCALLRECORD "
+                      "WHERE ZDATE BETWEEN ?1 - 240 AND ?1 + 30 ORDER BY ABS(ZDATE - ?1) LIMIT 1";
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) == SQLITE_OK) {
+        sqlite3_bind_double(st, 1, ref);
+        if (sqlite3_step(st) == SQLITE_ROW) {
+            const char *addr = (const char *)sqlite3_column_text(st, 0);
+            const char *name = (const char *)sqlite3_column_text(st, 1);
+            if (addr && !c.number.length) c.number = @(addr);
+            if (name && *name && (!c.name.length || [c.name isEqualToString:c.number])) c.name = @(name);
+            if (sqlite3_column_type(st, 2) != SQLITE_NULL) c.outgoing = sqlite3_column_int(st, 2) != 0;
+            CRXSLog(@"lịch sử cuộc gọi: %@ %@", c.number, c.name);
+        }
+        sqlite3_finalize(st);
+    }
+    sqlite3_close(db);
+}
+
+- (void)fillFromContacts:(CRXSCall *)c {
+    if (CRXSDigits(c.number).length < 3) return;
+    if (c.name.length && ![CRXSDigits(c.name) isEqualToString:CRXSDigits(c.number)]) return;
+    @try {
+        CNPhoneNumber *pn = [CNPhoneNumber phoneNumberWithStringValue:c.number];
+        NSArray *keys = @[[CNContactFormatter descriptorForRequiredKeysForStyle:CNContactFormatterStyleFullName]];
+        NSArray *cs = [[CNContactStore new] unifiedContactsMatchingPredicate:[CNContact predicateForContactsMatchingPhoneNumber:pn]
+                                                                keysToFetch:keys error:nil];
+        NSString *n = cs.count ? [CNContactFormatter stringFromContact:cs.firstObject style:CNContactFormatterStyleFullName] : nil;
+        if (n.length) { c.name = n; c.knownContact = YES; }
+    } @catch (__unused id e) {}
 }
 
 #pragma mark - Luật ghi thông minh
@@ -166,6 +218,7 @@ static id CRXSValue(id obj, NSString *key) {
         return;
     }
     if (!c.bundleID) c.bundleID = @"telephony";
+    [self fillFromContacts:c];
 
     // Đã có cuộc khác đang ghi (gọi chờ) -> bản ghi đang chạy sẽ bao luôn
     for (CRXSCall *o in self.calls.allValues) if (o.recording) return;
@@ -407,6 +460,14 @@ fail:
 #pragma mark - Hoàn tất một cuộc gọi
 
 - (void)assemble:(CRXSCall *)c endMs:(double)endMs {
+    if ([c.bundleID isEqualToString:@"telephony"]) {
+        for (int i = 0; i < 5 && !CRXSDigits(c.number).length; i++) {
+            [self fillFromHistory:c];
+            if (!CRXSDigits(c.number).length) [NSThread sleepForTimeInterval:1.0];
+        }
+        [self fillFromContacts:c];
+    }
+    if (!c.name.length) c.name = c.number ?: @"";
     NSDictionary *p = CRXSPrefs();
     NSFileManager *fm = NSFileManager.defaultManager;
     double callSec = (endMs - c.startMs) / 1000.0;

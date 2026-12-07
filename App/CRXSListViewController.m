@@ -2,6 +2,7 @@
 #import "CRXSPlayerViewController.h"
 #import "CRXSSettingsViewController.h"
 #import "CRXSShared.h"
+#import <AVFoundation/AVFoundation.h>
 #import "CRXSAppPickerViewController.h"
 #import "CRXSCalendarViewController.h"
 
@@ -21,9 +22,11 @@ NSString *CRXSFormatSize(unsigned long long b) {
 #pragma mark - Cell
 
 @interface CRXSRecordCell : UITableViewCell
-@property (nonatomic, strong) UILabel *avatar, *nameL, *subL, *metaL, *timeL;
+@property (nonatomic, strong) UILabel *avatar, *nameL, *subL, *infoL;
 @property (nonatomic, strong) UIImageView *srcIcon, *star;
+@property (nonatomic, strong) UIButton *playB;
 - (void)configure:(NSDictionary *)r sources:(NSArray *)sources;
+- (void)setPlaying:(BOOL)playing;
 @end
 
 @implementation CRXSRecordCell
@@ -34,77 +37,106 @@ NSString *CRXSFormatSize(unsigned long long b) {
         _avatar.textAlignment = NSTextAlignmentCenter;
         _avatar.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
         _avatar.textColor = UIColor.whiteColor;
-        _avatar.layer.cornerRadius = 24; _avatar.clipsToBounds = YES;
-        _nameL = [UILabel new]; _nameL.font = [UIFont systemFontOfSize:18];
-        _subL = [UILabel new];  _subL.font = [UIFont systemFontOfSize:15]; _subL.textColor = UIColor.secondaryLabelColor;
-        _metaL = [UILabel new]; _metaL.font = [UIFont monospacedDigitSystemFontOfSize:14 weight:UIFontWeightRegular];
-        _metaL.textColor = UIColor.tertiaryLabelColor; _metaL.textAlignment = NSTextAlignmentRight;
-        _timeL = [UILabel new]; _timeL.font = [UIFont monospacedDigitSystemFontOfSize:16 weight:UIFontWeightRegular];
-        _timeL.textColor = UIColor.systemBlueColor; _timeL.textAlignment = NSTextAlignmentRight;
-        _srcIcon = [UIImageView new]; _srcIcon.contentMode = UIViewContentModeScaleAspectFit;
+        _avatar.layer.cornerRadius = 22; _avatar.clipsToBounds = YES;
+
+        _nameL = [UILabel new];
+        _nameL.font = [UIFont systemFontOfSize:17 weight:UIFontWeightMedium];
+        _subL = [UILabel new];
+        _subL.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightRegular];
+        _subL.textColor = UIColor.secondaryLabelColor;
+        _infoL = [UILabel new];
+        _infoL.font = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightRegular];
+        _infoL.textColor = UIColor.tertiaryLabelColor;
+        for (UILabel *l in @[_nameL, _subL, _infoL]) l.lineBreakMode = NSLineBreakByTruncatingTail;
+
+        _srcIcon = [UIImageView new];
+        _srcIcon.contentMode = UIViewContentModeScaleAspectFit;
+        _srcIcon.layer.cornerRadius = 4; _srcIcon.clipsToBounds = YES;
         _star = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"star.fill"]];
         _star.tintColor = UIColor.systemYellowColor;
-        for (UIView *v in @[_avatar, _nameL, _subL, _metaL, _timeL, _srcIcon, _star]) {
+        _star.contentMode = UIViewContentModeScaleAspectFit;
+
+        _playB = [UIButton buttonWithType:UIButtonTypeSystem];
+        [self setPlaying:NO];
+
+        UIStackView *nameRow = [[UIStackView alloc] initWithArrangedSubviews:@[_nameL, _star]];
+        nameRow.spacing = 6; nameRow.alignment = UIStackViewAlignmentCenter;
+        UIStackView *subRow = [[UIStackView alloc] initWithArrangedSubviews:@[_srcIcon, _subL]];
+        subRow.spacing = 5; subRow.alignment = UIStackViewAlignmentCenter;
+        UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[nameRow, subRow, _infoL]];
+        text.axis = UILayoutConstraintAxisVertical; text.spacing = 3;
+
+        for (UIView *v in @[_avatar, text, _playB]) {
             v.translatesAutoresizingMaskIntoConstraints = NO;
             [self.contentView addSubview:v];
         }
         [_nameL setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        [_star setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         UILayoutGuide *g = self.contentView.layoutMarginsGuide;
         [NSLayoutConstraint activateConstraints:@[
             [_avatar.leadingAnchor constraintEqualToAnchor:g.leadingAnchor],
             [_avatar.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
-            [_avatar.widthAnchor constraintEqualToConstant:48], [_avatar.heightAnchor constraintEqualToConstant:48],
-            [_nameL.leadingAnchor constraintEqualToAnchor:_avatar.trailingAnchor constant:12],
-            [_nameL.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:10],
-            [_nameL.trailingAnchor constraintLessThanOrEqualToAnchor:_metaL.leadingAnchor constant:-8],
-            [_srcIcon.leadingAnchor constraintEqualToAnchor:_nameL.leadingAnchor],
-            [_srcIcon.centerYAnchor constraintEqualToAnchor:_subL.centerYAnchor],
-            [_srcIcon.widthAnchor constraintEqualToConstant:18], [_srcIcon.heightAnchor constraintEqualToConstant:18],
-            [_subL.leadingAnchor constraintEqualToAnchor:_srcIcon.trailingAnchor constant:4],
-            [_subL.topAnchor constraintEqualToAnchor:_nameL.bottomAnchor constant:4],
-            [_subL.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-10],
-            [_subL.trailingAnchor constraintLessThanOrEqualToAnchor:_timeL.leadingAnchor constant:-8],
-            [_metaL.trailingAnchor constraintEqualToAnchor:g.trailingAnchor],
-            [_metaL.firstBaselineAnchor constraintEqualToAnchor:_nameL.firstBaselineAnchor],
-            [_timeL.trailingAnchor constraintEqualToAnchor:g.trailingAnchor],
-            [_timeL.firstBaselineAnchor constraintEqualToAnchor:_subL.firstBaselineAnchor],
-            [_star.trailingAnchor constraintEqualToAnchor:_timeL.leadingAnchor constant:-6],
-            [_star.centerYAnchor constraintEqualToAnchor:_timeL.centerYAnchor],
-            [_star.widthAnchor constraintEqualToConstant:14], [_star.heightAnchor constraintEqualToConstant:14],
+            [_avatar.widthAnchor constraintEqualToConstant:44], [_avatar.heightAnchor constraintEqualToConstant:44],
+            [text.leadingAnchor constraintEqualToAnchor:_avatar.trailingAnchor constant:12],
+            [text.trailingAnchor constraintEqualToAnchor:_playB.leadingAnchor constant:-8],
+            [text.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:9],
+            [text.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-9],
+            [_srcIcon.widthAnchor constraintEqualToConstant:16], [_srcIcon.heightAnchor constraintEqualToConstant:16],
+            [_star.widthAnchor constraintEqualToConstant:13], [_star.heightAnchor constraintEqualToConstant:13],
+            [_playB.trailingAnchor constraintEqualToAnchor:g.trailingAnchor],
+            [_playB.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+            [_playB.widthAnchor constraintEqualToConstant:44], [_playB.heightAnchor constraintEqualToConstant:44],
         ]];
     }
     return self;
 }
 
-- (void)configure:(NSDictionary *)r sources:(NSArray *)sources {
-    NSString *name = [r[rName] length] ? r[rName] : r[rNumber];
-    self.nameL.text = name;
-    NSString *initial = name.length ? [[name substringToIndex:1] uppercaseString] : @"?";
-    BOOL isNumber = CRXSDigits(name).length >= 3 && CRXSDigits(name).length >= name.length - 1;
-    self.avatar.text = isNumber ? nil : initial;
-    self.avatar.backgroundColor = [UIColor colorWithHue:(fabs((double)name.hash) / (double)NSUIntegerMax)
-                                             saturation:0.35 brightness:0.6 alpha:1];
-    if (isNumber) {
-        self.avatar.backgroundColor = UIColor.systemGrayColor;
-        self.avatar.text = @"👤";
-    }
+- (void)setPlaying:(BOOL)playing {
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:34];
+    [self.playB setImage:[UIImage systemImageNamed:playing ? @"pause.circle.fill" : @"play.circle.fill" withConfiguration:cfg]
+                forState:UIControlStateNormal];
+    self.playB.tintColor = playing ? UIColor.systemOrangeColor : UIColor.systemBlueColor;
+}
 
+- (void)configure:(NSDictionary *)r sources:(NSArray *)sources {
     NSString *src = r[rSource];
     BOOL tel = [src isEqualToString:@"telephony"];
+    NSString *number = r[rNumber] ?: @"";
+    NSString *name = r[rName] ?: @"";
+    BOOL nameIsNumber = !name.length || [CRXSDigits(name) isEqualToString:CRXSDigits(number)];
+
+    // Dòng 1: tên danh bạ, không có thì hiện số
+    self.nameL.text = !nameIsNumber ? name : (number.length ? number : @"Không rõ số");
+    // Dòng 2: chiều gọi + số điện thoại (hoặc tên nguồn)
+    NSString *arrow = [r[rOutgoing] boolValue] ? @"↗ Gọi đi" : @"↙ Gọi đến";
+    NSString *who = number.length ? number : CRXSSourceNameIn(sources, src);
+    if (nameIsNumber && number.length) who = CRXSSourceNameIn(sources, src);
+    self.subL.text = [NSString stringWithFormat:@"%@ · %@", arrow, who];
+    self.subL.textColor = [r[rOutgoing] boolValue] ? UIColor.systemGreenColor : UIColor.systemBlueColor;
+    // Dòng 3: ngày giờ · thời lượng · dung lượng
+    static NSDateFormatter *df;
+    if (!df) { df = [NSDateFormatter new]; df.dateFormat = @"dd/MM/yyyy HH:mm"; }
+    NSString *note = [r[rNote] length] ? [@" · ✎ " stringByAppendingString:r[rNote]] : @"";
+    self.infoL.text = [NSString stringWithFormat:@"%@ · %@ · %@%@", [df stringFromDate:r[rDate]],
+                       CRXSFormatDuration([r[rDuration] doubleValue]),
+                       CRXSFormatSize([r[rSize] unsignedLongLongValue]), note];
+
+    if (!nameIsNumber) {
+        self.avatar.text = [[name substringToIndex:1] uppercaseString];
+        self.avatar.attributedText = nil;
+        self.avatar.text = [[name substringToIndex:1] uppercaseString];
+        CGFloat hue = (CGFloat)(name.hash % 360) / 360.0;
+        self.avatar.backgroundColor = [UIColor colorWithHue:hue saturation:0.45 brightness:0.65 alpha:1];
+    } else {
+        NSTextAttachment *att = [NSTextAttachment new];
+        att.image = [[UIImage systemImageNamed:@"person.fill"] imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+        self.avatar.attributedText = [NSAttributedString attributedStringWithAttachment:att];
+        self.avatar.backgroundColor = UIColor.systemGrayColor;
+    }
+
     UIImage *appIcon = tel ? nil : CRXSAppIcon(src);
     self.srcIcon.image = appIcon ?: [UIImage systemImageNamed:tel ? @"phone.circle.fill" : @"video.bubble.left.fill"];
     self.srcIcon.tintColor = tel ? UIColor.systemGreenColor : UIColor.systemBlueColor;
-    self.srcIcon.layer.cornerRadius = 4; self.srcIcon.clipsToBounds = YES;
-    NSString *arrow = [r[rOutgoing] boolValue] ? @"→" : @"←";
-    NSString *who = [r[rNumber] length] ? r[rNumber] : CRXSSourceNameIn(sources, src);
-    NSString *note = [r[rNote] length] ? [@"  ✎ " stringByAppendingString:r[rNote]] : @"";
-    self.subL.text = [NSString stringWithFormat:@"%@%@%@", arrow, who, note];
-
-    self.metaL.text = [NSString stringWithFormat:@"%@ - %@", CRXSFormatDuration([r[rDuration] doubleValue]),
-                       CRXSFormatSize([r[rSize] unsignedLongLongValue])];
-    static NSDateFormatter *tf;
-    if (!tf) { tf = [NSDateFormatter new]; tf.dateFormat = @"HH:mm"; }
-    self.timeL.text = [tf stringFromDate:r[rDate]];
     self.star.hidden = ![r[rStarred] boolValue];
 }
 
@@ -112,7 +144,7 @@ NSString *CRXSFormatSize(unsigned long long b) {
 
 #pragma mark - List
 
-@interface CRXSListViewController () <UISearchResultsUpdating>
+@interface CRXSListViewController () <UISearchResultsUpdating, AVAudioPlayerDelegate>
 @property (nonatomic, strong) NSMutableArray<NSMutableDictionary *> *all;
 @property (nonatomic, strong) NSArray<NSString *> *sectionTitles;
 @property (nonatomic, strong) NSArray<NSArray<NSMutableDictionary *> *> *sections;
@@ -122,7 +154,9 @@ NSString *CRXSFormatSize(unsigned long long b) {
 @property (nonatomic, copy)   NSString *filterKey;     // "all", "star" hoặc id nguồn
 @property (nonatomic, strong) UIScrollView *chipScroll;
 @property (nonatomic, strong) UIStackView *chipStack;
-@property (nonatomic, strong) NSDate *dayFilter;        // nil = mọi ngày
+@property (nonatomic, strong) NSDate *dayFilter;
+@property (nonatomic, strong) AVAudioPlayer *player;        // phát nhanh ngay trong danh sách
+@property (nonatomic, copy)   NSString *playingID;        // nil = mọi ngày
 @end
 
 static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef n, const void *o, CFDictionaryRef u) {
@@ -135,7 +169,8 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"Ghi âm XS";
-    self.tableView.rowHeight = 76;
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 84;
     self.tableView.allowsMultipleSelectionDuringEditing = YES;
     [self.tableView registerClass:CRXSRecordCell.class forCellReuseIdentifier:@"r"];
 
@@ -461,8 +496,61 @@ static UIImage *CRXSChipIcon(UIImage *img) {
 
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
     CRXSRecordCell *c = [tv dequeueReusableCellWithIdentifier:@"r" forIndexPath:ip];
-    [c configure:self.sections[ip.section][ip.row] sources:self.sources];
+    NSDictionary *r = self.sections[ip.section][ip.row];
+    [c configure:r sources:self.sources];
+    [c setPlaying:[r[rID] isEqual:self.playingID] && self.player.playing];
+    c.playB.accessibilityIdentifier = r[rID];
+    [c.playB removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];
+    [c.playB addTarget:self action:@selector(playTapped:) forControlEvents:UIControlEventTouchUpInside];
     return c;
+}
+
+#pragma mark - Phát nhanh
+
+- (NSDictionary *)recordWithID:(NSString *)rid {
+    for (NSDictionary *r in self.all) if ([r[rID] isEqual:rid]) return r;
+    return nil;
+}
+
+- (void)refreshPlayIcons {
+    for (CRXSRecordCell *c in self.tableView.visibleCells)
+        [c setPlaying:[c.playB.accessibilityIdentifier isEqual:self.playingID] && self.player.playing];
+}
+
+- (void)playTapped:(UIButton *)b {
+    NSString *rid = b.accessibilityIdentifier;
+    if ([rid isEqual:self.playingID] && self.player) {
+        if (self.player.playing) [self.player pause]; else [self.player play];
+    } else {
+        [self.player stop];
+        NSDictionary *r = [self recordWithID:rid];
+        NSURL *u = [NSURL fileURLWithPath:[CRXS_REC_DIR stringByAppendingPathComponent:r[rFile] ?: @""]];
+        [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:nil];
+        [[AVAudioSession sharedInstance] setActive:YES error:nil];
+        NSError *err = nil;
+        self.player = [[AVAudioPlayer alloc] initWithContentsOfURL:u error:&err];
+        self.player.delegate = self;
+        self.playingID = rid;
+        if (!self.player || ![self.player play]) {
+            self.playingID = nil;
+            UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Không phát được"
+                message:err.localizedDescription ?: @"File ghi âm bị lỗi hoặc đã bị xoá." preferredStyle:UIAlertControllerStyleAlert];
+            [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:a animated:YES completion:nil];
+        }
+    }
+    [self refreshPlayIcons];
+}
+
+- (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)p successfully:(BOOL)ok {
+    self.playingID = nil;
+    [self refreshPlayIcons];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self.player stop];
+    self.playingID = nil;
 }
 
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
