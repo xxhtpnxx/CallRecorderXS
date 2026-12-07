@@ -2,7 +2,7 @@
 mkdir -p /var/mobile/Library/CallRecorderXS/Recordings
 chown -R 501:501 /var/mobile/Library/CallRecorderXS
 chmod -R 0755 /var/mobile/Library/CallRecorderXS
-/var/jb/usr/bin/uicache -p /var/jb/Applications/CallRecorderXS.app >/dev/null 2>&1 || true
+/var/jb/usr/bin/uicache -p /var/jb/Applications/CRXSApp.app >/dev/null 2>&1 || true
 # Cho app tự thêm bundle vào filter khi bấm "+"
 chmod 0666 /var/jb/Library/MobileSubstrate/DynamicLibraries/CallRecorderXS.plist 2>/dev/null || true
 exit 0

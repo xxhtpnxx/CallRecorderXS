@@ -4,6 +4,8 @@
 #import <AudioToolbox/AudioToolbox.h>
 #include <glob.h>
 #include <math.h>
+#include <float.h>
+#define kChunk 4096
 
 #define kTelephonyBundle @"com.apple.coretelephony"
 #define kOutRate 24000.0
@@ -246,11 +248,11 @@ static id CRXSValue(id obj, NSString *key) {
     if (ExtAudioFileOpenURL((__bridge CFURLRef)[NSURL fileURLWithPath:r.path], &f) != noErr) return;
     AudioStreamBasicDescription cf = [self floatMono:8000];
     ExtAudioFileSetProperty(f, kExtAudioFileProperty_ClientDataFormat, sizeof(cf), &cf);
-    const UInt32 N = 4096;
-    float buf[N];
+    const UInt32 N = kChunk;
+    float buf[kChunk];
     double sum = 0; UInt64 total = 0;
     while (1) {
-        AudioBufferList abl = { 1, { { 1, N * sizeof(float), buf } } };
+        AudioBufferList abl = { 1, { { 1, (UInt32)(N * sizeof(float)), buf } } };
         UInt32 frames = N;
         if (ExtAudioFileRead(f, &frames, &abl) != noErr || frames == 0) break;
         for (UInt32 i = 0; i < frames; i++) sum += buf[i] * buf[i];
@@ -359,8 +361,8 @@ static id CRXSValue(id obj, NSString *key) {
     }
 
     {
-        const UInt32 N = 4096;
-        float mixbuf[N], tmp[N];
+        const UInt32 N = kChunk;
+        float mixbuf[kChunk], tmp[kChunk];
         BOOL alive[8];
         for (NSUInteger i = 0; i < n; i++) alive[i] = in[i] != NULL;
         while (1) {
@@ -374,7 +376,7 @@ static id CRXSValue(id obj, NSString *key) {
                 if (pad[i]) { off = (UInt32)MIN((UInt64)N, pad[i]); pad[i] -= off; }
                 UInt32 want = N - off, got = want;
                 if (want) {
-                    AudioBufferList abl = { 1, { { 1, want * sizeof(float), tmp } } };
+                    AudioBufferList abl = { 1, { { 1, (UInt32)(want * sizeof(float)), tmp } } };
                     if (ExtAudioFileRead(in[i], &got, &abl) != noErr || got == 0) { alive[i] = NO; got = 0; }
                     for (UInt32 k = 0; k < got; k++) mixbuf[off + k] += tmp[k];
                 }
@@ -386,7 +388,7 @@ static id CRXSValue(id obj, NSString *key) {
                 if (fabsf(y) > 0.9f) y = copysignf(0.9f + 0.1f * tanhf((fabsf(y) - 0.9f) * 10.0f), y);
                 mixbuf[k] = y;
             }
-            AudioBufferList ob = { 1, { { 1, produced * sizeof(float), mixbuf } } };
+            AudioBufferList ob = { 1, { { 1, (UInt32)(produced * sizeof(float)), mixbuf } } };
             if (ExtAudioFileWrite(out, produced, &ob) != noErr) break;
         }
     }

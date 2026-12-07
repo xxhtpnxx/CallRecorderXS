@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-latest
     env:
       THEOS: ${{ github.workspace }}/theos
       WANT_SDK: "16.5"

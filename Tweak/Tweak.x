@@ -120,12 +120,10 @@ static OSStatus CRXSRenderTrampoline(void *inRefCon, AudioUnitRenderActionFlags 
         BOOL daemon = [exe isEqualToString:@"mediaserverd"] || [exe isEqualToString:@"audiomxd"];
         CRXSCaptureInit(daemon, bid);
 
-        if (!daemon) { %init(IOUnits); return; }
-
-        // Daemon có sandbox, có thể không đọc được prefs -> mặc định 1|2
-        NSInteger mask = CRXSPrefInt(CRXSPrefs(), kDaemonHooks, 3);
-        if (mask & 1) %init(IOUnits);
-        if (mask & 2) %init(DaemonProcess);
-        if (mask & 4) %init(DaemonConverter);
+        // Daemon có sandbox, có thể không đọc được prefs -> mặc định 1|2. App VoIP: chỉ AudioUnit IO.
+        NSInteger mask = daemon ? CRXSPrefInt(CRXSPrefs(), kDaemonHooks, 3) : 1;
+        if (mask & 1) { %init(IOUnits); }
+        if (mask & 2) { %init(DaemonProcess); }
+        if (mask & 4) { %init(DaemonConverter); }
     }
 }
