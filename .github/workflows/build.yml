@@ -10,27 +10,40 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    runs-on: macos-latest
+    # Máy Linux: có sẵn ngay, không phải xếp hàng như macOS
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      HOMEBREW_NO_AUTO_UPDATE: "1"
-      HOMEBREW_NO_INSTALL_CLEANUP: "1"
-      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
       THEOS: ${{ github.workspace }}/theos
       WANT_SDK: "16.5"
+      LOG: ${{ github.workspace }}/setup.log
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           path: src
 
-      - name: Install build tools
-        timeout-minutes: 10
+      - name: Install packages
         run: |
-          brew install ldid make dpkg xz
-          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+          set -o pipefail
+          {
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq build-essential fakeroot rsync curl perl zip unzip git xz-utils libplist-utils libtinfo6 libncurses6
+            # Một số bản toolchain cần libtinfo5/libncurses5
+            for l in tinfo ncurses; do
+              src=$(ls /usr/lib/x86_64-linux-gnu/lib${l}.so.6* 2>/dev/null | head -1)
+              [ -n "$src" ] && sudo ln -sf "$src" /usr/lib/x86_64-linux-gnu/lib${l}.so.5
+            done
+            sudo curl -fsSL -o /usr/local/bin/ldid https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64
+            sudo chmod +x /usr/local/bin/ldid
+            ldid 2>&1 | head -1 || true
+          } 2>&1 | tee -a "$LOG"
 
       - name: Checkout Theos
         uses: actions/checkout@v4
@@ -39,28 +52,36 @@ jobs:
           path: theos
           submodules: recursive
 
-      - name: Cache iOS SDK
-        id: sdk-cache
+      - name: Cache toolchain + SDK
+        id: cache
         uses: actions/cache@v4
         with:
-          path: theos/sdks
-          key: theos-sdk-${{ env.WANT_SDK }}-v1
+          path: |
+            theos/toolchain
+            theos/sdks
+          key: theos-linux-${{ env.WANT_SDK }}-v1
 
-      - name: Download iOS SDK
-        if: steps.sdk-cache.outputs.cache-hit != 'true'
+      - name: Install iOS toolchain + SDK
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          git clone --depth 1 --filter=blob:none --no-checkout https://github.com/theos/sdks.git sdkrepo
-          cd sdkrepo
-          SDK="iPhoneOS${WANT_SDK}.sdk"
-          if ! git ls-tree -d --name-only HEAD | grep -qx "$SDK"; then
-            # Không có đúng bản 16.5 thì lấy bản 16.x mới nhất
-            SDK=$(git ls-tree -d --name-only HEAD | grep -E '^iPhoneOS16\.[0-9.]+\.sdk$' | sort -V | tail -1)
-          fi
-          echo "Dùng SDK: $SDK"
-          git sparse-checkout set "$SDK"
-          git checkout
-          mkdir -p "$THEOS/sdks"
-          mv "$SDK" "$THEOS/sdks/"
+          set -o pipefail
+          {
+            mkdir -p "$THEOS/toolchain" "$THEOS/sdks"
+            curl -fsSL https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz \
+              | tar -xJ -C "$THEOS/toolchain"
+            ls "$THEOS/toolchain" "$THEOS/toolchain"/*/ 2>/dev/null | head -20
+
+            git clone -q --depth 1 --filter=blob:none --no-checkout https://github.com/theos/sdks.git sdkrepo
+            cd sdkrepo
+            SDK="iPhoneOS${WANT_SDK}.sdk"
+            if ! git ls-tree -d --name-only HEAD | grep -qx "$SDK"; then
+              SDK=$(git ls-tree -d --name-only HEAD | grep -E '^iPhoneOS16\.[0-9.]+\.sdk$' | sort -V | tail -1)
+            fi
+            echo "SDK: $SDK"
+            git sparse-checkout set "$SDK"
+            git checkout -q
+            mv "$SDK" "$THEOS/sdks/"
+          } 2>&1 | tee -a "$LOG"
 
       - name: Build package
         working-directory: src
@@ -68,37 +89,25 @@ jobs:
           SDK=$(ls "$THEOS/sdks" | grep -E '^iPhoneOS[0-9.]+\.sdk$' | sort -V | tail -1)
           V=${SDK#iPhoneOS}; V=${V%.sdk}
           echo "SDK version $V"
-          make --version | head -1
           # Phiên bản tăng theo số lần build để Sileo/Filza cài đè được
-          sed -i '' "s/^Version: .*/Version: 1.0.${{ github.run_number }}/" control
+          sed -i "s/^Version: .*/Version: 1.0.${{ github.run_number }}/" control
           set +e
           make package FINALPACKAGE=1 TARGET="iphone:clang:${V}:15.0" 2>&1 | tee build.log
           rc=${PIPESTATUS[0]}
           set -e
           if [ "$rc" -ne 0 ]; then
-            # Đưa lỗi lên mục Annotations để xem nhanh trên điện thoại
-            grep -nE "error:|Error |fatal|undefined symbol|ld: |No such file" build.log | head -15 | while IFS= read -r line; do
+            grep -nE "error:|Error |fatal|undefined symbol|ld: |No such file|not found" build.log | head -15 | while IFS= read -r line; do
               echo "::error title=Build::${line}"
             done
-            tail -40 build.log
             exit "$rc"
           fi
           ls -la packages
 
-      - name: Upload build log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-log
-          path: src/build.log
-          if-no-files-found: ignore
-
       - name: Push build log to ci-logs branch
         if: always()
-        working-directory: src
         run: |
-          [ -f build.log ] || echo "no build.log (lỗi trước bước build)" > build.log
-          mkdir -p /tmp/logs && cp build.log /tmp/logs/build.log
+          mkdir -p /tmp/logs
+          { echo "===== SETUP ====="; cat "$LOG" 2>/dev/null; echo "===== BUILD ====="; cat src/build.log 2>/dev/null || echo "no build.log"; } > /tmp/logs/build.log
           echo "${{ job.status }} run=${{ github.run_number }} sha=${{ github.sha }}" > /tmp/logs/STATUS
           cd /tmp/logs
           git init -q -b ci-logs
