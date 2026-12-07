@@ -1,6 +1,9 @@
 #import "CRXSController.h"
 #import "CRXSShared.h"
 #import <CallKit/CallKit.h>
+#import <UIKit/UIKit.h>
+#import <objc/message.h>
+#import "CRXSBackup.h"
 #import <AudioToolbox/AudioToolbox.h>
 #include <glob.h>
 #include <sqlite3.h>
@@ -41,6 +44,11 @@
 @property (nonatomic, strong) NSMutableDictionary<NSUUID *, CRXSCall *> *calls;
 @property (nonatomic, strong) dispatch_queue_t work;
 @property (nonatomic, strong) dispatch_source_t retentionTimer;
+@property (nonatomic, strong) UIWindow *recWindow;
+@property (nonatomic, strong) UILabel *recLabel;
+@property (nonatomic, strong) UIView *recDot;
+@property (nonatomic, strong) NSTimer *recTimer;
+@property (nonatomic) double recStartMs;
 @end
 
 @implementation CRXSController
@@ -73,6 +81,72 @@
     dispatch_source_set_event_handler(t, ^{ [self applyRetention]; });
     dispatch_resume(t);
     self.retentionTimer = t;
+}
+
+#pragma mark - Chấm REC đỏ khi đang ghi
+
+- (void)showRecBadge:(double)startMs {
+    if (!CRXSPrefBool(CRXSPrefs(), kRecBadge, YES)) return;
+    self.recStartMs = startMs;
+    if (self.recWindow) { self.recWindow.hidden = NO; return; }
+
+    UIWindowScene *scene = nil;
+    for (UIScene *sc in UIApplication.sharedApplication.connectedScenes)
+        if ([sc isKindOfClass:UIWindowScene.class]) { scene = (UIWindowScene *)sc; break; }
+    UIWindow *w = scene ? [[UIWindow alloc] initWithWindowScene:scene] : [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    w.frame = UIScreen.mainScreen.bounds;
+    w.windowLevel = UIWindowLevelStatusBar + 100;     // trên màn hình cuộc gọi
+    w.userInteractionEnabled = NO;                    // không chặn chạm
+    w.backgroundColor = UIColor.clearColor;
+    SEL secure = NSSelectorFromString(@"_setSecure:");
+    if ([w respondsToSelector:secure]) ((void (*)(id, SEL, BOOL))objc_msgSend)(w, secure, YES); // hiện cả trên màn hình khoá
+    UIViewController *vc = [UIViewController new];
+    vc.view.backgroundColor = UIColor.clearColor;
+    vc.view.userInteractionEnabled = NO;
+    w.rootViewController = vc;
+
+    UIView *pill = [UIView new];
+    pill.backgroundColor = [UIColor colorWithWhite:0 alpha:0.72];
+    pill.layer.cornerRadius = 12;
+    pill.layer.borderWidth = 1;
+    pill.layer.borderColor = [UIColor colorWithRed:1 green:0.25 blue:0.25 alpha:0.9].CGColor;
+    UIView *dot = [UIView new];
+    dot.backgroundColor = UIColor.systemRedColor;
+    dot.layer.cornerRadius = 4.5;
+    UILabel *l = [UILabel new];
+    l.font = [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightBold];
+    l.textColor = UIColor.whiteColor;
+    l.text = @"REC 00:00";
+    for (UIView *v in @[dot, l]) { v.translatesAutoresizingMaskIntoConstraints = NO; [pill addSubview:v]; }
+    pill.translatesAutoresizingMaskIntoConstraints = NO;
+    [vc.view addSubview:pill];
+    [NSLayoutConstraint activateConstraints:@[
+        [pill.centerXAnchor constraintEqualToAnchor:vc.view.centerXAnchor],
+        [pill.topAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.topAnchor constant:4],
+        [pill.heightAnchor constraintEqualToConstant:24],
+        [dot.leadingAnchor constraintEqualToAnchor:pill.leadingAnchor constant:9],
+        [dot.centerYAnchor constraintEqualToAnchor:pill.centerYAnchor],
+        [dot.widthAnchor constraintEqualToConstant:9], [dot.heightAnchor constraintEqualToConstant:9],
+        [l.leadingAnchor constraintEqualToAnchor:dot.trailingAnchor constant:6],
+        [l.trailingAnchor constraintEqualToAnchor:pill.trailingAnchor constant:-10],
+        [l.centerYAnchor constraintEqualToAnchor:pill.centerYAnchor]]];
+    w.hidden = NO;
+    self.recWindow = w; self.recLabel = l; self.recDot = dot;
+
+    __weak typeof(self) ws = self;
+    self.recTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) {
+        double sec = ([NSDate date].timeIntervalSince1970 * 1000 - ws.recStartMs) / 1000.0;
+        int s = MAX(0, (int)sec);
+        ws.recLabel.text = s >= 3600 ? [NSString stringWithFormat:@"REC %d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60]
+                                     : [NSString stringWithFormat:@"REC %02d:%02d", s / 60, s % 60];
+        ws.recDot.alpha = ws.recDot.alpha > 0.5 ? 0.25 : 1.0;   // nhấp nháy
+    }];
+}
+
+- (void)hideRecBadge {
+    [self.recTimer invalidate]; self.recTimer = nil;
+    self.recWindow.hidden = YES;
+    self.recWindow = nil; self.recLabel = nil; self.recDot = nil;
 }
 
 #pragma mark - Lấy thông tin cuộc gọi
@@ -257,9 +331,11 @@ static id CRXSValue(id obj, NSString *key) {
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                          (__bridge CFStringRef)n, NULL, NULL, YES);
     CRXSLog(@"GHI %@ <%@> nguồn %@ (%@)", c.name, c.number, c.bundleID, why);
+    [self showRecBadge:c.startMs];
 }
 
 - (void)finishCall:(CRXSCall *)c {
+    [self hideRecBadge];
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                          CFSTR(CRXS_N_STOP), NULL, NULL, YES);
     double endMs = [NSDate date].timeIntervalSince1970 * 1000.0;
@@ -540,6 +616,7 @@ fail:
     [self applyRetention];
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                          CFSTR(CRXS_N_UPDATED), NULL, NULL, YES);
+    CRXSBackupPending(NO, nil);   // tự sao lưu (Telegram / iCloud Drive) nếu đã bật
 }
 
 #pragma mark - Tự dọn dẹp

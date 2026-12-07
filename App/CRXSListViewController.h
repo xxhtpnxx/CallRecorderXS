@@ -2,6 +2,14 @@
 @interface CRXSListViewController : UITableViewController
 @end
 
+// Trang một người: thống kê + mọi cuộc gọi với họ
+@interface CRXSPersonViewController : UITableViewController
+@property (nonatomic, copy) NSString *personKey;
+@property (nonatomic, strong) NSDictionary *sample;   // một bản ghi của người này (lấy tên, số, nguồn)
+@end
+
+NSString *CRXSPersonKey(NSDictionary *record);
+
 NSString *CRXSFormatDuration(double sec);
 NSString *CRXSFormatSize(unsigned long long bytes);
 

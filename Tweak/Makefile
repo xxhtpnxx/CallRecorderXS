@@ -5,9 +5,9 @@ THEOS_PACKAGE_SCHEME = rootless
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = CallRecorderXS
-CallRecorderXS_FILES = Tweak.x CRXSCapture.m CRXSController.m CRXSShared.m
+CallRecorderXS_FILES = Tweak.x CRXSCapture.m CRXSController.m CRXSShared.m CRXSBackup.m
 CallRecorderXS_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-arc-performSelector-leaks -Wno-unused-variable -Wno-error -Wno-undeclared-selector
-CallRecorderXS_FRAMEWORKS = Foundation AudioToolbox AVFoundation CallKit Contacts
+CallRecorderXS_FRAMEWORKS = Foundation UIKit AudioToolbox AVFoundation CallKit Contacts
 CallRecorderXS_LIBRARIES = sqlite3
 
 include $(THEOS_MAKE_PATH)/tweak.mk

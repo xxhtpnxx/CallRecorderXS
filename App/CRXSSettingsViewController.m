@@ -1,6 +1,7 @@
 #import "CRXSSettingsViewController.h"
 #import "CRXSShared.h"
 #import "CRXSAppPickerViewController.h"
+#import "CRXSBackup.h"
 
 // t: sw (công tắc) | seg (lựa chọn) | num (số) | txt (danh sách) | act (hành động)
 #define SW(k, l, d)        @{@"t": @"sw",  @"k": k, @"l": l, @"d": @(d)}
@@ -37,7 +38,18 @@
             SW(kEnabled, @"Bật ghi âm cuộc gọi", YES),
             @{@"t": @"seg", @"k": kMode, @"l": @"Ghi", @"o": @[@"Tất cả", @"Số lạ", @"Danh bạ"]}]},
         @{@"h": @"Giao diện", @"f": @"Cỡ chữ áp dụng cho danh sách bản ghi và các mục.", @"rows": @[
-            @{@"t": @"seg", @"k": kFontSize, @"l": @"Cỡ chữ", @"d": @1, @"o": @[@"Nhỏ", @"Vừa", @"Lớn", @"Rất lớn"]}]},
+            @{@"t": @"seg", @"k": kFontSize, @"l": @"Cỡ chữ", @"d": @1, @"o": @[@"Nhỏ", @"Vừa", @"Lớn", @"Rất lớn"]},
+            SW(kRecBadge, @"Hiện chấm REC đỏ khi đang ghi", YES)]},
+        @{@"h": @"Sao lưu",
+          @"f": @"Telegram: mở @BotFather → /newbot → chép token vào đây. Mở bot vừa tạo, bấm Start, rồi bấm \"Tự lấy Chat ID\". Mỗi bản ghi mới sẽ được gửi vào bot kèm tên, số, thời gian.\niCloud Drive: chép vào thư mục GhiAmXS (đang thử nghiệm, tuỳ máy có đồng bộ hay không).\nGoogle Drive cần đăng nhập OAuth nên chưa hỗ trợ.",
+          @"rows": @[
+            SW(kTGEnabled, @"Gửi vào bot Telegram", NO),
+            TXT(kTGToken, @"Bot token", @"123456789:AAH…"),
+            TXT(kTGChat, @"Chat ID", @"123456789"),
+            ACT(@"findChatID", @"Tự lấy Chat ID", NO),
+            ACT(@"testTelegram", @"Gửi thử tin nhắn", NO),
+            SW(kICloudEnabled, @"Chép vào iCloud Drive (thử nghiệm)", NO),
+            ACT(@"backupNow", @"Sao lưu ngay các bản chưa sao lưu", NO)]},
         @{@"h": @"Nguồn ghi âm",
           @"f": @"Giữ lâu một mục trên màn hình chính để đổi tên. Vuốt trái để xoá app khỏi danh sách (bản ghi cũ vẫn giữ). App mới thêm cần mở lại mới bắt đầu ghi.",
           @"rows": srcRows},
@@ -167,7 +179,14 @@
     CRXSAddSourceFlow(self, ^{ [self buildSpec]; [self.tableView reloadData]; });
 }
 
-- (void)switched:(UISwitch *)s { self.prefs[s.accessibilityIdentifier] = @(s.on); [self save]; }
+- (void)switched:(UISwitch *)s {
+    NSString *k = s.accessibilityIdentifier;
+    self.prefs[k] = @(s.on);
+    // Bật sao lưu: chỉ tự gửi bản ghi từ bây giờ; bản cũ dùng "Sao lưu ngay"
+    if (s.on && ([k isEqualToString:kTGEnabled] || [k isEqualToString:kICloudEnabled]) && !self.prefs[kBackupSince])
+        self.prefs[kBackupSince] = [NSDate date];
+    [self save];
+}
 - (void)segmented:(UISegmentedControl *)s { self.prefs[s.accessibilityIdentifier] = @(s.selectedSegmentIndex); [self save]; }
 
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
@@ -319,6 +338,44 @@
             NSUInteger k = CRXSPurge(d, 0, CRXSPrefBool(self.prefs, kKeepStarred, YES));
             [self alert:@"Đã xoá" msg:[NSString stringWithFormat:@"Đã xoá %lu bản ghi.", (unsigned long)k]];
         }];
+    }];
+}
+
+#pragma mark - Sao lưu
+
+- (NSString *)tgToken { return [self.prefs[kTGToken] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]; }
+
+- (void)findChatID {
+    if (!self.tgToken.length) { [self alert:@"Thiếu token" msg:@"Nhập Bot token trước."]; return; }
+    CRXSTelegramFindChatID(self.tgToken, ^(NSString *chatID, NSString *who, NSString *err) {
+        if (!chatID) { [self alert:@"Chưa lấy được Chat ID" msg:err]; return; }
+        self.prefs[kTGChat] = chatID;
+        [self save];
+        [self buildSpec];
+        [self.tableView reloadData];
+        [self alert:@"Đã lấy Chat ID" msg:[NSString stringWithFormat:@"%@ — %@", chatID, who ?: @""]];
+    });
+}
+
+- (void)testTelegram {
+    if (!self.tgToken.length || ![self.prefs[kTGChat] length]) { [self alert:@"Thiếu thông tin" msg:@"Nhập Bot token và Chat ID."]; return; }
+    CRXSTelegramSendText(self.tgToken, self.prefs[kTGChat], @"✅ Ghi âm XS đã kết nối. Các bản ghi sẽ được gửi vào đây.",
+                         ^(BOOL ok, NSString *err) {
+        [self alert:ok ? @"Gửi thành công" : @"Gửi thất bại" msg:ok ? @"Kiểm tra tin nhắn trong Telegram." : err];
+    });
+}
+
+- (void)backupNow {
+    NSUInteger n = CRXSBackupPendingCount();
+    if (!n) { [self alert:@"Không có gì để sao lưu" msg:@"Bật Telegram hoặc iCloud Drive trước, hoặc mọi bản ghi đã được sao lưu."]; return; }
+    [self confirm:[NSString stringWithFormat:@"Sao lưu %lu bản ghi?", (unsigned long)n]
+              msg:@"Gửi lần lượt, mỗi bản khoảng 1–2 giây. Có thể thoát app, việc gửi vẫn chạy khi app còn mở nền."
+           action:@"Sao lưu" run:^{
+        CRXSBackupPending(YES, ^(NSUInteger ok, NSUInteger fail, NSString *err) {
+            [self alert:fail ? @"Sao lưu chưa xong" : @"Đã sao lưu"
+                    msg:[NSString stringWithFormat:@"Thành công %lu, lỗi %lu.%@", (unsigned long)ok, (unsigned long)fail,
+                         err ? [@"\n" stringByAppendingString:err] : @""]];
+        });
     }];
 }
 

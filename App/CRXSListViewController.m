@@ -8,6 +8,7 @@
 #include <sqlite3.h>
 #import "CRXSAppPickerViewController.h"
 #import "CRXSCalendarViewController.h"
+#import "CRXSBackup.h"
 
 NSString *CRXSFormatDuration(double sec) {
     int s = (int)llround(sec);
@@ -200,6 +201,8 @@ NSString *CRXSFormatSize(unsigned long long b) {
 
 @end
 
+static NSString *CRXSContactNameForNumber(NSString *num);
+
 #pragma mark - VoIP: số & mở app
 
 #define kZaloBundle @"vn.com.vng.zingalo"
@@ -264,7 +267,8 @@ void CRXSAssignNumber(UIViewController *host, NSDictionary *r, void (^done)(NSSt
     NSString *name = r[rName];
     NSString *suggest = CRXSLooksLikePhone(r[rNumber]) ? r[rNumber] : CRXSContactPhoneForName(name);
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Gắn số điện thoại"
-        message:[NSString stringWithFormat:@"%@ (%@)\nÁp dụng cho mọi cuộc gọi của người này, kể cả sau này.", name ?: @"", CRXSSourceName(r[rSource])]
+        message:[r[rSource] isEqualToString:@"telephony"] ? @"Nhập số cho bản ghi này."
+              : [NSString stringWithFormat:@"%@ (%@)\nÁp dụng cho mọi cuộc gọi của người này, kể cả sau này.", name ?: @"", CRXSSourceName(r[rSource])]
         preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField *f) {
         f.keyboardType = UIKeyboardTypePhonePad;
@@ -276,8 +280,18 @@ void CRXSAssignNumber(UIViewController *host, NSDictionary *r, void (^done)(NSSt
     [a addAction:[UIAlertAction actionWithTitle:@"Lưu" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         NSString *num = [a.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] ?: @"";
         NSString *src = r[rSource], *vid = CRXSVoipIDOf(r);
-        // 1) cập nhật mọi bản ghi của cùng người (cùng ID hoặc cùng tên + cùng app)
         NSMutableArray *idx = CRXSLoadIndex();
+        if ([src isEqualToString:@"telephony"]) {      // cuộc gọi SIM: chỉ sửa đúng bản ghi này
+            NSString *nm = num.length ? CRXSContactNameForNumber(num) : nil;
+            for (NSMutableDictionary *d in idx) if ([d[rID] isEqual:r[rID]]) {
+                d[rNumber] = num;
+                d[rName] = nm.length ? nm : num;
+            }
+            CRXSSaveIndex(idx);
+            if (done) done(num);
+            return;
+        }
+        // 1) cập nhật mọi bản ghi của cùng người (cùng ID hoặc cùng tên + cùng app)
         for (NSMutableDictionary *d in idx) {
             if (![d[rSource] isEqualToString:src]) continue;
             NSString *dvid = CRXSVoipIDOf(d);
@@ -348,6 +362,16 @@ static NSUInteger CRXSBackfillNumbers(void) {
     sqlite3_close(db);
     if (fixed) CRXSSaveIndex(idx);
     return fixed;
+}
+
+#pragma mark - Một người
+
+NSString *CRXSPersonKey(NSDictionary *r) {
+    if (CRXSLooksLikePhone(r[rNumber])) return [@"tel:" stringByAppendingString:CRXSDigits(r[rNumber])];
+    NSString *vid = CRXSVoipIDOf(r);
+    if (vid.length) return [NSString stringWithFormat:@"%@|%@", r[rSource], vid];
+    if ([r[rName] length]) return [NSString stringWithFormat:@"%@|n:%@", r[rSource], r[rName]];
+    return [@"id:" stringByAppendingString:r[rID] ?: @""];
 }
 
 #pragma mark - Chia sẻ
@@ -563,6 +587,7 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             if (CRXSBackfillNumbers()) dispatch_async(dispatch_get_main_queue(), ^{ [self reload]; });
         });
+        CRXSBackupPending(NO, nil);   // gửi lại các bản sao lưu bị lỗi trước đó
     }
     self.all = CRXSLoadIndex();
     [self.all sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [b[rDate] compare:a[rDate]]; }];
@@ -949,6 +974,47 @@ static UIImage *CRXSChipIcon(UIImage *img) {
     [self refreshPlayIcons];
 }
 
+- (UIContextMenuConfiguration *)tableView:(UITableView *)tv contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)ip point:(CGPoint)pt {
+    NSDictionary *r = self.sections[ip.section][ip.row];
+    __weak typeof(self) ws = self;
+    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu *(NSArray *sug) {
+        NSMutableArray *items = [NSMutableArray array];
+        [items addObject:[UIAction actionWithTitle:@"Các cuộc gọi với người này" image:[UIImage systemImageNamed:@"person.crop.circle"]
+            identifier:nil handler:^(UIAction *a) { [ws openPersonFor:r]; }]];
+        [items addObject:[UIAction actionWithTitle:@"Nghe chi tiết" image:[UIImage systemImageNamed:@"play.circle"]
+            identifier:nil handler:^(UIAction *a) {
+                CRXSPlayerViewController *p = [CRXSPlayerViewController new]; p.record = r;
+                [ws.navigationController pushViewController:p animated:YES];
+            }]];
+        if (CRXSLooksLikePhone(r[rNumber]) || ![r[rSource] isEqualToString:@"telephony"]) {
+            NSString *t = [r[rSource] isEqualToString:@"telephony"] ? @"Gọi lại" : CRXSOpenAppTitle(r);
+            [items addObject:[UIAction actionWithTitle:t image:[UIImage systemImageNamed:@"phone.arrow.up.right"]
+                identifier:nil handler:^(UIAction *a) { CRXSOpenInApp(ws, r); }]];
+        }
+        [items addObject:[UIAction actionWithTitle:CRXSLooksLikePhone(r[rNumber]) ? @"Sửa số" : @"Gắn số"
+            image:[UIImage systemImageNamed:@"number"] identifier:nil handler:^(UIAction *a) {
+                CRXSAssignNumber(ws, r, ^(NSString *n) { [ws reload]; });
+            }]];
+        [items addObject:[UIAction actionWithTitle:@"Chia sẻ" image:[UIImage systemImageNamed:@"square.and.arrow.up"]
+            identifier:nil handler:^(UIAction *a) { CRXSShareRecord(ws, r, [tv cellForRowAtIndexPath:ip] ?: ws.view, nil); }]];
+        BOOL st = [r[rStarred] boolValue];
+        [items addObject:[UIAction actionWithTitle:st ? @"Bỏ sao" : @"Gắn sao" image:[UIImage systemImageNamed:st ? @"star.slash" : @"star"]
+            identifier:nil handler:^(UIAction *a) { [ws updateRecord:r key:rStarred value:@(!st)]; }]];
+        UIAction *del = [UIAction actionWithTitle:@"Xoá" image:[UIImage systemImageNamed:@"trash"] identifier:nil
+            handler:^(UIAction *a) { [ws deleteRecords:@[r]]; }];
+        del.attributes = UIMenuElementAttributesDestructive;
+        [items addObject:del];
+        return [UIMenu menuWithTitle:@"" children:items];
+    }];
+}
+
+- (void)openPersonFor:(NSDictionary *)r {
+    CRXSPersonViewController *p = [CRXSPersonViewController new];
+    p.personKey = CRXSPersonKey(r);
+    p.sample = r;
+    [self.navigationController pushViewController:p animated:YES];
+}
+
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     if (self.editing) return;
     [tv deselectRowAtIndexPath:ip animated:YES];
@@ -1002,6 +1068,206 @@ static UIImage *CRXSChipIcon(UIImage *img) {
         [acts insertObject:call atIndex:0];
     }
     return [UISwipeActionsConfiguration configurationWithActions:acts];
+}
+
+@end
+
+#pragma mark - Trang một người
+
+@interface CRXSPersonViewController ()
+@property (nonatomic, strong) NSArray<NSDictionary *> *records;
+@property (nonatomic, strong) NSArray *sources;
+@end
+
+@implementation CRXSPersonViewController
+
+- (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 62;
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self reload];
+}
+
+- (void)reload {
+    self.sources = CRXSSources(CRXSPrefs());
+    NSMutableArray *rs = [NSMutableArray array];
+    for (NSDictionary *r in CRXSLoadIndex()) if ([CRXSPersonKey(r) isEqualToString:self.personKey]) [rs addObject:r];
+    [rs sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [b[rDate] compare:a[rDate]]; }];
+    self.records = rs;
+    if (rs.count) self.sample = rs.firstObject;
+    [self buildHeader];
+    [self.tableView reloadData];
+}
+
+- (UIView *)statBox:(NSString *)value label:(NSString *)label {
+    UIView *box = [UIView new];
+    box.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    box.layer.cornerRadius = 12;
+    UILabel *v = [UILabel new];
+    v.font = [UIFont monospacedDigitSystemFontOfSize:20 weight:UIFontWeightSemibold];
+    v.text = value;
+    v.adjustsFontSizeToFitWidth = YES;
+    UILabel *l = [UILabel new];
+    l.font = [UIFont systemFontOfSize:12];
+    l.textColor = UIColor.secondaryLabelColor;
+    l.text = label;
+    UIStackView *st = [[UIStackView alloc] initWithArrangedSubviews:@[v, l]];
+    st.axis = UILayoutConstraintAxisVertical;
+    st.spacing = 2;
+    st.translatesAutoresizingMaskIntoConstraints = NO;
+    [box addSubview:st];
+    [NSLayoutConstraint activateConstraints:@[
+        [st.leadingAnchor constraintEqualToAnchor:box.leadingAnchor constant:12],
+        [st.trailingAnchor constraintEqualToAnchor:box.trailingAnchor constant:-8],
+        [st.topAnchor constraintEqualToAnchor:box.topAnchor constant:10],
+        [st.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:-10]]];
+    return box;
+}
+
+- (void)buildHeader {
+    NSDictionary *r = self.sample;
+    NSString *num = CRXSLooksLikePhone(r[rNumber]) ? r[rNumber] : @"";
+    NSString *name = [r[rName] length] && ![r[rName] isEqualToString:r[rNumber] ?: @""] ? r[rName] : (num.length ? num : @"Không rõ số");
+    self.title = name;
+
+    NSUInteger nIn = 0, nOut = 0; double total = 0, longest = 0;
+    NSMutableSet *apps = [NSMutableSet set];
+    for (NSDictionary *x in self.records) {
+        if ([x[rOutgoing] boolValue]) nOut++; else nIn++;
+        double d = [x[rDuration] doubleValue];
+        total += d; longest = MAX(longest, d);
+        [apps addObject:CRXSSourceNameIn(self.sources, x[rSource])];
+    }
+    NSUInteger n = self.records.count;
+    NSDateFormatter *df = [NSDateFormatter new];
+    df.dateFormat = @"dd/MM/yyyy";
+
+    // Avatar + tên + số
+    UIView *av = [UIView new];
+    av.backgroundColor = UIColor.systemGray2Color;
+    av.layer.cornerRadius = 36;
+    UIImageView *pi = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"person"
+        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:32]]];
+    pi.tintColor = UIColor.whiteColor;
+    pi.translatesAutoresizingMaskIntoConstraints = NO;
+    [av addSubview:pi];
+    av.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [av.widthAnchor constraintEqualToConstant:72], [av.heightAnchor constraintEqualToConstant:72],
+        [pi.centerXAnchor constraintEqualToAnchor:av.centerXAnchor], [pi.centerYAnchor constraintEqualToAnchor:av.centerYAnchor]]];
+    UILabel *nameL = [UILabel new];
+    nameL.font = [UIFont systemFontOfSize:22 weight:UIFontWeightSemibold];
+    nameL.textAlignment = NSTextAlignmentCenter;
+    nameL.numberOfLines = 2;
+    nameL.text = name;
+    UILabel *subL = [UILabel new];
+    subL.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightRegular];
+    subL.textColor = UIColor.secondaryLabelColor;
+    subL.textAlignment = NSTextAlignmentCenter;
+    NSString *appsStr = [[apps allObjects] componentsJoinedByString:@", "];
+    subL.text = num.length && ![num isEqualToString:name] ? [NSString stringWithFormat:@"%@ · %@", num, appsStr] : appsStr;
+
+    // Nút hành động
+    NSMutableArray *btns = [NSMutableArray array];
+    __weak typeof(self) ws = self;
+    UIButton *(^mk)(NSString *, NSString *, void (^)(void)) = ^UIButton *(NSString *t, NSString *img, void (^h)(void)) {
+        UIButtonConfiguration *c = [UIButtonConfiguration tintedButtonConfiguration];
+        c.title = t;
+        c.image = [UIImage systemImageNamed:img];
+        c.imagePlacement = NSDirectionalRectEdgeTop;
+        c.imagePadding = 4;
+        c.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *a) {
+            NSMutableDictionary *m = [a mutableCopy]; m[NSFontAttributeName] = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium]; return m;
+        };
+        return [UIButton buttonWithConfiguration:c primaryAction:[UIAction actionWithHandler:^(UIAction *a) { h(); }]];
+    };
+    if (num.length)
+        [btns addObject:mk(@"Gọi", @"phone.fill", ^{
+            [UIApplication.sharedApplication openURL:[NSURL URLWithString:[@"tel://" stringByAppendingString:CRXSDigits(num)]]
+                                             options:@{} completionHandler:nil];
+        })];
+    for (NSDictionary *x in self.records) {
+        if ([x[rSource] isEqualToString:@"telephony"]) continue;
+        NSDictionary *voip = x;
+        [btns addObject:mk(CRXSSourceNameIn(self.sources, voip[rSource]), @"bubble.left.and.bubble.right.fill",
+                           ^{ CRXSOpenInApp(ws, voip); })];
+        break;
+    }
+    [btns addObject:mk(num.length ? @"Sửa số" : @"Gắn số", @"number", ^{
+        CRXSAssignNumber(ws, ws.sample, ^(NSString *nn) {
+            NSMutableDictionary *m = [ws.sample mutableCopy]; m[rNumber] = nn; ws.sample = m;
+            if (CRXSLooksLikePhone(nn)) ws.personKey = CRXSPersonKey(m);
+            [ws reload];
+        });
+    })];
+    UIStackView *btnRow = [[UIStackView alloc] initWithArrangedSubviews:btns];
+    btnRow.distribution = UIStackViewDistributionFillEqually;
+    btnRow.spacing = 8;
+
+    // Thống kê
+    UIStackView *row1 = [[UIStackView alloc] initWithArrangedSubviews:@[
+        [self statBox:[NSString stringWithFormat:@"%lu", (unsigned long)n] label:[NSString stringWithFormat:@"cuộc gọi (↙%lu ↗%lu)", (unsigned long)nIn, (unsigned long)nOut]],
+        [self statBox:CRXSFormatDuration(total) label:@"tổng thời gian nói"]]];
+    UIStackView *row2 = [[UIStackView alloc] initWithArrangedSubviews:@[
+        [self statBox:CRXSFormatDuration(n ? total / n : 0) label:[@"trung bình · dài nhất " stringByAppendingString:CRXSFormatDuration(longest)]],
+        [self statBox:n ? [df stringFromDate:self.records.firstObject[rDate]] : @"–"
+                label:n ? [@"gần nhất · đầu tiên " stringByAppendingString:[df stringFromDate:self.records.lastObject[rDate]]] : @""]]];
+    for (UIStackView *rw in @[row1, row2]) { rw.distribution = UIStackViewDistributionFillEqually; rw.spacing = 8; }
+
+    UIStackView *top = [[UIStackView alloc] initWithArrangedSubviews:@[av, nameL, subL]];
+    top.axis = UILayoutConstraintAxisVertical;
+    top.alignment = UIStackViewAlignmentCenter;
+    top.spacing = 4;
+    UIStackView *all = [[UIStackView alloc] initWithArrangedSubviews:@[top, btnRow, row1, row2]];
+    all.axis = UILayoutConstraintAxisVertical;
+    all.spacing = 10;
+    [all setCustomSpacing:14 afterView:top];
+    [all setCustomSpacing:14 afterView:btnRow];
+
+    CGFloat W = self.tableView.bounds.size.width ?: UIScreen.mainScreen.bounds.size.width;
+    UIView *h = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, 10)];
+    all.translatesAutoresizingMaskIntoConstraints = NO;
+    [h addSubview:all];
+    [NSLayoutConstraint activateConstraints:@[
+        [all.leadingAnchor constraintEqualToAnchor:h.leadingAnchor constant:20],
+        [all.trailingAnchor constraintEqualToAnchor:h.trailingAnchor constant:-20],
+        [all.topAnchor constraintEqualToAnchor:h.topAnchor constant:8]]];
+    [h layoutIfNeeded];
+    CGFloat H = [all systemLayoutSizeFittingSize:CGSizeMake(W - 40, UILayoutFittingCompressedSize.height)
+                   withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height;
+    h.frame = CGRectMake(0, 0, W, H + 16);
+    self.tableView.tableHeaderView = h;
+}
+
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return self.records.count; }
+- (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s { return @"Lịch sử cuộc gọi"; }
+
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    NSString *rid = [NSString stringWithFormat:@"p%.2f", CRXSFontScale()];
+    CRXSRecordCell *c = [tv dequeueReusableCellWithIdentifier:rid] ?:
+                        [[CRXSRecordCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:rid];
+    NSDictionary *r = self.records[ip.row];
+    [c configure:r sources:self.sources];
+    // Trong trang người: dòng chính là ngày giờ đầy đủ
+    NSDateFormatter *df = [NSDateFormatter new];
+    df.dateFormat = @"EEEE, dd/MM/yyyy";
+    df.locale = [NSLocale localeWithLocaleIdentifier:@"vi_VN"];
+    c.nameL.text = [df stringFromDate:r[rDate]];
+    c.playB.userInteractionEnabled = NO;   // chạm cả dòng để mở màn hình nghe
+    return c;
+}
+
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tv deselectRowAtIndexPath:ip animated:YES];
+    CRXSPlayerViewController *p = [CRXSPlayerViewController new];
+    p.record = self.records[ip.row];
+    [self.navigationController pushViewController:p animated:YES];
 }
 
 @end

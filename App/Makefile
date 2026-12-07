@@ -5,7 +5,7 @@ THEOS_PACKAGE_SCHEME = rootless
 include $(THEOS)/makefiles/common.mk
 
 APPLICATION_NAME = CRXSApp
-CRXSApp_FILES = main.m CRXSAppDelegate.m CRXSListViewController.m CRXSPlayerViewController.m CRXSSettingsViewController.m CRXSAppPickerViewController.m CRXSCalendarViewController.m CRXSSharedApp.m
+CRXSApp_FILES = main.m CRXSAppDelegate.m CRXSListViewController.m CRXSPlayerViewController.m CRXSSettingsViewController.m CRXSAppPickerViewController.m CRXSCalendarViewController.m CRXSSharedApp.m CRXSBackupApp.m
 CRXSApp_FRAMEWORKS = UIKit AVFoundation LocalAuthentication Contacts
 CRXSApp_LIBRARIES = sqlite3
 CRXSApp_CFLAGS = -fobjc-arc -I../Tweak -Wno-deprecated-declarations -Wno-error -Wno-unguarded-availability-new -Wno-undeclared-selector

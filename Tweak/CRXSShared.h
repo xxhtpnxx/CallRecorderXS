@@ -36,6 +36,12 @@
 #define kDaemonHooks      @"daemonHooks"      // bitmask: 1 AudioUnit IO, 2 AudioUnitProcess, 4 AudioConverter
 #define kSources         @"sources"          // [{id, name, on}] — mục nguồn, có thể thêm app
 #define kFontSize        @"fontSize"         // 0 nhỏ, 1 vừa, 2 lớn, 3 rất lớn
+#define kRecBadge        @"recBadge"         // chấm REC đỏ khi đang ghi
+#define kTGEnabled       @"tg.enabled"
+#define kTGToken         @"tg.token"
+#define kTGChat          @"tg.chat"
+#define kICloudEnabled   @"icloud.enabled"
+#define kBackupSince     @"backup.since"     // chỉ tự sao lưu bản ghi mới hơn mốc này
 #define kVoiceBoost       @"voiceBoost"       // tăng âm lượng bản ghi (chuẩn hoá)
 
 NSDictionary *CRXSPrefs(void);
@@ -80,6 +86,8 @@ void CRXSLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1, 2);
 #define rSize      @"size"
 #define rStarred   @"starred"
 #define rNote      @"note"
+#define rBkTG      @"bk.tg"       // đã gửi Telegram
+#define rBkICloud  @"bk.icloud"   // đã chép iCloud Drive
 #define rVoipID    @"voipID"     // ID nội bộ của Zalo/Messenger… (không phải số)
 
 // Gắn số cho người gọi VoIP: tweak tự áp dụng cho các cuộc gọi sau

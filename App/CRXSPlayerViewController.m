@@ -118,6 +118,18 @@
         row.spacing = 10;
         [items addObject:row];
     }
+    UIButtonConfiguration *cp = [UIButtonConfiguration grayButtonConfiguration];
+    cp.title = @"Các cuộc gọi với người này";
+    cp.image = [UIImage systemImageNamed:@"person.crop.circle"];
+    cp.imagePadding = 6;
+    __weak typeof(self) wself = self;
+    UIButton *personB = [UIButton buttonWithConfiguration:cp primaryAction:[UIAction actionWithHandler:^(UIAction *a) {
+        CRXSPersonViewController *pv = [CRXSPersonViewController new];
+        pv.personKey = CRXSPersonKey(wself.record);
+        pv.sample = wself.record;
+        [wself.navigationController pushViewController:pv animated:YES];
+    }]];
+    [items addObject:personB];
     [items addObjectsFromArray:@[self.slider, times, ctrls, noteT, self.noteV]];
     UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:items];
     stack.axis = UILayoutConstraintAxisVertical;
