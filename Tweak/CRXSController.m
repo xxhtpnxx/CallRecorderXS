@@ -200,8 +200,12 @@ static id CRXSValue(id obj, NSString *key) {
 - (NSArray<NSString *> *)rawDirsFor:(CRXSCall *)c {
     NSMutableArray *dirs = [NSMutableArray arrayWithObjects:CRXS_ROOT_DIR @"/tmp", @"/var/tmp/crxs", nil];
     glob_t g;
-    if (glob("/private/var/folders/*/*/T/crxs", GLOB_ONLYDIR, NULL, &g) == 0) {
-        for (size_t i = 0; i < g.gl_pathc; i++) [dirs addObject:@(g.gl_pathv[i])];
+    if (glob("/private/var/folders/*/*/T/crxs", 0, NULL, &g) == 0) {
+        for (size_t i = 0; i < g.gl_pathc; i++) {
+            BOOL isDir = NO;
+            NSString *d = @(g.gl_pathv[i]);
+            if ([NSFileManager.defaultManager fileExistsAtPath:d isDirectory:&isDir] && isDir) [dirs addObject:d];
+        }
         globfree(&g);
     }
     if (![c.bundleID isEqualToString:@"telephony"]) {
