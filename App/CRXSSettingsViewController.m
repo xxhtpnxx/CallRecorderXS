@@ -63,6 +63,7 @@
             NUM(kDaemonHooks, @"Hook daemon (bitmask)", 3, @""),
             SW(kDebugKeepRaw, @"Debug: giữ file thô + log", NO),
             ACT(@"showLog", @"Xem log", NO),
+            ACT(@"showCrashLog", @"Xem log lỗi app (khi bị văng)", NO),
             ACT(@"restartAudio", @"Khởi động lại dịch vụ âm thanh", NO),
             ACT(@"deleteAll", @"Xoá tất cả bản ghi", YES)]},
     ];
@@ -239,6 +240,25 @@
     dispatch_async(dispatch_get_main_queue(), ^{
         [tv scrollRangeToVisible:NSMakeRange(tv.text.length - 1, 1)];
     });
+}
+
+- (void)showCrashLog {
+    NSString *path = CRXS_ROOT_DIR @"/app-crash.log";
+    NSString *log = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+    UIViewController *vc = [UIViewController new];
+    vc.title = @"Log lỗi app";
+    UITextView *tv = [UITextView new];
+    tv.editable = NO;
+    tv.font = [UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular];
+    tv.text = log.length > 40000 ? [log substringFromIndex:log.length - 40000] : (log ?: @"Chưa có lỗi nào.");
+    vc.view = tv;
+    __weak UITextView *wtv = tv;
+    vc.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Sao chép" style:UIBarButtonItemStylePlain
+        target:nil action:nil];
+    vc.navigationItem.rightBarButtonItem.primaryAction = [UIAction actionWithTitle:@"Sao chép" image:nil identifier:nil
+        handler:^(UIAction *a) { UIPasteboard.generalPasteboard.string = wtv.text; }];
+    [self.navigationController pushViewController:vc animated:YES];
+    dispatch_async(dispatch_get_main_queue(), ^{ if (tv.text.length) [tv scrollRangeToVisible:NSMakeRange(tv.text.length - 1, 1)]; });
 }
 
 - (void)clearLog {

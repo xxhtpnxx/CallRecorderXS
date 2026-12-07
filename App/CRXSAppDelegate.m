@@ -2,6 +2,47 @@
 #import "CRXSListViewController.h"
 #import "CRXSShared.h"
 #import <LocalAuthentication/LocalAuthentication.h>
+#include <execinfo.h>
+#include <signal.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+#define CRXS_APP_CRASH_LOG CRXS_ROOT_DIR @"/app-crash.log"
+static int gCrashFD = -1;
+
+static void CRXSWriteStr(const char *s) { if (gCrashFD >= 0) write(gCrashFD, s, strlen(s)); }
+
+static void CRXSSignalHandler(int sig) {
+    char buf[64];
+    snprintf(buf, sizeof(buf), "\n=== SIGNAL %d ===\n", sig);
+    CRXSWriteStr(buf);
+    void *frames[64];
+    int n = backtrace(frames, 64);
+    if (gCrashFD >= 0) backtrace_symbols_fd(frames, n, gCrashFD);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void CRXSExceptionHandler(NSException *e) {
+    NSString *t = [NSString stringWithFormat:@"\n=== EXCEPTION %@ ===\n%@: %@\n%@\n", [NSDate date], e.name, e.reason,
+                   [e.callStackSymbols componentsJoinedByString:@"\n"]];
+    CRXSWriteStr(t.UTF8String);
+}
+
+static void CRXSInstallCrashLogger(void) {
+    [NSFileManager.defaultManager createDirectoryAtPath:CRXS_ROOT_DIR withIntermediateDirectories:YES attributes:nil error:nil];
+    gCrashFD = open(CRXS_APP_CRASH_LOG.fileSystemRepresentation, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    NSString *hdr = [NSString stringWithFormat:@"\n--- mở app %@ (v%@) ---\n", [NSDate date],
+                     NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"]];
+    CRXSWriteStr(hdr.UTF8String);
+    NSSetUncaughtExceptionHandler(&CRXSExceptionHandler);
+    int sigs[] = { SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE };
+    for (int i = 0; i < 6; i++) signal(sigs[i], CRXSSignalHandler);
+}
+
+void CRXSAppBreadcrumb(NSString *msg) {   // dấu vết thao tác gần nhất trước khi văng
+    CRXSWriteStr([[NSString stringWithFormat:@"%@ %@\n", [NSDate date], msg] UTF8String]);
+}
 
 @interface CRXSAppDelegate ()
 @property (nonatomic, strong) UIView *lockCover;
@@ -11,6 +52,7 @@
 @implementation CRXSAppDelegate
 
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)opts {
+    CRXSInstallCrashLogger();
     [NSFileManager.defaultManager createDirectoryAtPath:CRXS_REC_DIR withIntermediateDirectories:YES attributes:nil error:nil];
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:[CRXSListViewController new]];

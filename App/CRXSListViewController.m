@@ -300,6 +300,18 @@ static NSURL *CRXSShareCopy(NSDictionary *r) {
     return [NSURL fileURLWithPath:dst];
 }
 
+extern void CRXSAppBreadcrumb(NSString *msg);
+
+static UIDocumentInteractionController *gDocCtl;   // phải giữ tham chiếu, nếu không sẽ văng
+
+static NSURL *CRXSCopyToDocuments(NSURL *u) {
+    NSString *dir = @"/var/mobile/Documents/GhiAmXS";
+    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *dst = [dir stringByAppendingPathComponent:u.lastPathComponent];
+    [NSFileManager.defaultManager removeItemAtPath:dst error:nil];
+    return [NSFileManager.defaultManager copyItemAtPath:u.path toPath:dst error:nil] ? [NSURL fileURLWithPath:dst] : nil;
+}
+
 void CRXSShareRecord(UIViewController *host, NSDictionary *r, UIView *sourceView, UIBarButtonItem *barItem) {
     NSURL *u = CRXSShareCopy(r);
     if (!u) {
@@ -310,21 +322,45 @@ void CRXSShareRecord(UIViewController *host, NSDictionary *r, UIView *sourceView
         [host presentViewController:a animated:YES completion:nil];
         return;
     }
+    UIView *anchor = sourceView ?: host.view;
     UIAlertController *sh = [UIAlertController alertControllerWithTitle:u.lastPathComponent message:nil
                                                          preferredStyle:UIAlertControllerStyleActionSheet];
-    [sh addAction:[UIAlertAction actionWithTitle:@"Chia sẻ (Zalo, Messenger, AirDrop…)" style:UIAlertActionStyleDefault
-                                         handler:^(UIAlertAction *x) {
-        UIActivityViewController *av = [[UIActivityViewController alloc] initWithActivityItems:@[u] applicationActivities:nil];
-        av.popoverPresentationController.sourceView = sourceView ?: host.view;
-        if (barItem) av.popoverPresentationController.barButtonItem = barItem;
-        [host presentViewController:av animated:YES completion:nil];
+    [sh addAction:[UIAlertAction actionWithTitle:@"Chia sẻ…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        CRXSAppBreadcrumb(@"share: UIActivityViewController");
+        @try {
+            UIActivityViewController *av = [[UIActivityViewController alloc] initWithActivityItems:@[u] applicationActivities:nil];
+            av.popoverPresentationController.sourceView = anchor;
+            if (barItem) av.popoverPresentationController.barButtonItem = barItem;
+            [host presentViewController:av animated:YES completion:nil];
+        } @catch (NSException *e) { CRXSAppBreadcrumb([@"share lỗi: " stringByAppendingString:e.reason ?: @"?"]); }
+    }]];
+    [sh addAction:[UIAlertAction actionWithTitle:@"Mở bằng app khác…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        CRXSAppBreadcrumb(@"share: UIDocumentInteractionController");
+        gDocCtl = [UIDocumentInteractionController interactionControllerWithURL:u];
+        gDocCtl.UTI = @"public.mpeg-4-audio";
+        if (![gDocCtl presentOpenInMenuFromRect:anchor.bounds inView:anchor animated:YES])
+            [gDocCtl presentOptionsMenuFromRect:anchor.bounds inView:anchor animated:YES];
     }]];
     [sh addAction:[UIAlertAction actionWithTitle:@"Lưu vào Tệp" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        CRXSAppBreadcrumb(@"share: document picker");
         UIDocumentPickerViewController *dp = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[u] asCopy:YES];
         [host presentViewController:dp animated:YES completion:nil];
     }]];
+    [sh addAction:[UIAlertAction actionWithTitle:@"Mở trong Filza" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        NSURL *d = CRXSCopyToDocuments(u);
+        NSURL *fz = d ? [NSURL URLWithString:[@"filza://view" stringByAppendingString:
+                         [d.path stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLPathAllowedCharacterSet]]] : nil;
+        [UIApplication.sharedApplication openURL:fz options:@{} completionHandler:^(BOOL ok) {
+            if (ok) return;
+            UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Đã chép file"
+                message:@"File nằm ở /var/mobile/Documents/GhiAmXS. Mở Filza để gửi qua Zalo, Messenger…"
+                preferredStyle:UIAlertControllerStyleAlert];
+            [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+            [host presentViewController:a animated:YES completion:nil];
+        }];
+    }]];
     [sh addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
-    sh.popoverPresentationController.sourceView = sourceView ?: host.view;
+    sh.popoverPresentationController.sourceView = anchor;
     if (barItem) sh.popoverPresentationController.barButtonItem = barItem;
     [host presentViewController:sh animated:YES completion:nil];
 }
