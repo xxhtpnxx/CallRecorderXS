@@ -1,0 +1,12 @@
+TARGET := iphone:clang:16.5:15.0
+ARCHS = arm64 arm64e
+THEOS_PACKAGE_SCHEME = rootless
+
+include $(THEOS)/makefiles/common.mk
+
+TWEAK_NAME = CallRecorderXS
+CallRecorderXS_FILES = Tweak.x CRXSCapture.m CRXSController.m CRXSShared.m
+CallRecorderXS_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-arc-performSelector-leaks -Wno-unused-variable -Wno-error
+CallRecorderXS_FRAMEWORKS = Foundation AudioToolbox AVFoundation CallKit
+
+include $(THEOS_MAKE_PATH)/tweak.mk

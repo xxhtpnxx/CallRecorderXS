@@ -1,0 +1,17 @@
+{
+	Filter = {
+		Mode = "Any";
+		Bundles = (
+			"com.apple.springboard",
+			"vn.com.vng.zingalo",
+			"com.facebook.Messenger",
+			"net.whatsapp.WhatsApp",
+			"ph.telegra.Telegraph",
+			"com.viber"
+		);
+		Executables = (
+			"mediaserverd",
+			"audiomxd"
+		);
+	};
+}

@@ -1,0 +1,251 @@
+// CRXSCapture.m — ghi các luồng PCM ra file .caf, an toàn với luồng realtime
+//
+// Nguyên tắc:
+//  - Luồng audio (realtime) chỉ tra bảng slot bằng atomic và gọi ExtAudioFileWriteAsync
+//    (hàm này được Apple thiết kế để gọi từ render thread).
+//  - Mở/đóng file, đọc format luôn làm trên hàng đợi nền gQ.
+//  - Mỗi (đối tượng audio, loại) = 1 luồng = 1 file. SpringBoard sẽ lọc & trộn.
+
+#import "CRXSCapture.h"
+#import "CRXSShared.h"
+#include <stdatomic.h>
+#include <unistd.h>
+
+#define kMaxSlots 32
+#define kMaxConv  64
+
+enum { kSlotEmpty = 0, kSlotPending, kSlotReady, kSlotIgnored };
+
+typedef struct {
+    _Atomic uintptr_t key;      // (pointer | kind), 0 = trống
+    _Atomic int state;
+    ExtAudioFileRef file;
+} CRXSSlot;
+
+typedef struct {
+    _Atomic uintptr_t conv;
+    AudioStreamBasicDescription dst;
+} CRXSConv;
+
+static CRXSSlot gSlots[kMaxSlots];
+static CRXSConv gConvs[kMaxConv];
+static _Atomic bool gRecording;
+static _Atomic uint32_t gGeneration;
+static dispatch_queue_t gQ;
+static NSString *gOutDir;
+static NSString *gSessionTag;
+static BOOL gIsDaemon;
+
+bool CRXSIsRecording(void) { return atomic_load_explicit(&gRecording, memory_order_relaxed); }
+
+#pragma mark - Thư mục ghi tạm
+
+static BOOL CRXSDirWritable(NSString *dir) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    [fm createDirectoryAtPath:dir withIntermediateDirectories:YES
+                   attributes:@{NSFilePosixPermissions: @0777} error:nil];
+    NSString *probe = [dir stringByAppendingPathComponent:@".probe"];
+    BOOL ok = [@"1" writeToFile:probe atomically:NO encoding:NSUTF8StringEncoding error:nil];
+    [fm removeItemAtPath:probe error:nil];
+    return ok;
+}
+
+static NSString *CRXSPickOutDir(void) {
+    NSMutableArray *cands = [NSMutableArray array];
+    if (gIsDaemon) {
+        [cands addObject:CRXS_ROOT_DIR @"/tmp"];
+        [cands addObject:@"/var/tmp/crxs"];
+    }
+    // App VoIP bị sandbox: chỉ ghi được trong container; SpringBoard sẽ tự vào lấy.
+    [cands addObject:[NSTemporaryDirectory() stringByAppendingPathComponent:@"crxs"]];
+    for (NSString *d in cands) if (CRXSDirWritable(d)) return d;
+    return nil;
+}
+
+#pragma mark - Định dạng
+
+static BOOL CRXSFormatUsable(const AudioStreamBasicDescription *f) {
+    return f->mFormatID == kAudioFormatLinearPCM && f->mSampleRate >= 4000 &&
+           f->mSampleRate <= 192000 && f->mChannelsPerFrame >= 1 &&
+           f->mChannelsPerFrame <= 2 && f->mBytesPerFrame > 0;
+}
+
+static BOOL CRXSUnitIsIO(AudioUnit unit) {
+    AudioComponentDescription d = {0};
+    if (AudioComponentGetDescription(AudioComponentInstanceGetComponent(unit), &d) != noErr) return NO;
+    return d.componentType == kAudioUnitType_Output &&
+           (d.componentSubType == kAudioUnitSubType_VoiceProcessingIO ||
+            d.componentSubType == kAudioUnitSubType_RemoteIO);
+}
+
+static BOOL CRXSFormatForUnit(AudioUnit unit, CRXSKind kind, AudioStreamBasicDescription *out) {
+    AudioUnitScope scope; AudioUnitElement el;
+    switch (kind) {
+        case CRXSKindMic:     scope = kAudioUnitScope_Output; el = 1; break;
+        case CRXSKindSpeaker: scope = kAudioUnitScope_Input;  el = 0; break;
+        default:              scope = kAudioUnitScope_Output; el = 0; break;
+    }
+    UInt32 sz = sizeof(*out);
+    return AudioUnitGetProperty(unit, kAudioUnitProperty_StreamFormat, scope, el, out, &sz) == noErr;
+}
+
+#pragma mark - Slot
+
+static ExtAudioFileRef CRXSOpenFile(int idx, CRXSKind kind, const AudioStreamBasicDescription *client) {
+    if (!gOutDir) return NULL;
+    NSString *name = [NSString stringWithFormat:@"%@%@_%d_%02d_k%d.caf",
+                      CRXS_RAW_PREFIX, gSessionTag, getpid(), idx, (int)kind];
+    NSURL *url = [NSURL fileURLWithPath:[gOutDir stringByAppendingPathComponent:name]];
+
+    AudioStreamBasicDescription ff = {0};
+    ff.mSampleRate       = client->mSampleRate;
+    ff.mFormatID         = kAudioFormatLinearPCM;
+    ff.mFormatFlags      = kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked;
+    ff.mChannelsPerFrame = 1;                 // thoại: mono là đủ, file nhỏ
+    ff.mBitsPerChannel   = 16;
+    ff.mBytesPerFrame    = 2;
+    ff.mBytesPerPacket   = 2;
+    ff.mFramesPerPacket  = 1;
+
+    ExtAudioFileRef f = NULL;
+    if (ExtAudioFileCreateWithURL((__bridge CFURLRef)url, kAudioFileCAFType, &ff, NULL,
+                                  kAudioFileFlags_EraseFile, &f) != noErr) return NULL;
+    if (ExtAudioFileSetProperty(f, kExtAudioFileProperty_ClientDataFormat,
+                                sizeof(*client), client) != noErr) {
+        ExtAudioFileDispose(f);
+        return NULL;
+    }
+    ExtAudioFileWriteAsync(f, 0, NULL); // khởi tạo bộ đệm async ngoài luồng realtime
+    CRXSLog(@"mở luồng %@ (%.0f Hz, %u kênh)", name, client->mSampleRate, client->mChannelsPerFrame);
+    return f;
+}
+
+static void CRXSPrepareSlot(int idx, void *obj, CRXSKind kind, const AudioStreamBasicDescription *known) {
+    AudioStreamBasicDescription fmt = {0};
+    BOOL hasFmt = NO;
+    if (known) { fmt = *known; hasFmt = YES; }
+    uint32_t gen = atomic_load(&gGeneration);
+
+    dispatch_async(gQ, ^{
+        CRXSSlot *s = &gSlots[idx];
+        AudioStreamBasicDescription f = fmt;
+        BOOL ok = hasFmt;
+        if (!ok) {
+            AudioUnit unit = (AudioUnit)obj;
+            // Trong app chỉ nhận AU vào/ra (RemoteIO / VoiceProcessingIO) để khỏi lẫn nhạc, hiệu ứng.
+            BOOL needIO = (kind == CRXSKindMic || kind == CRXSKindSpeaker);
+            ok = (!needIO || CRXSUnitIsIO(unit)) && CRXSFormatForUnit(unit, kind, &f);
+        }
+        if (!ok || !CRXSFormatUsable(&f) || gen != atomic_load(&gGeneration) || !CRXSIsRecording()) {
+            atomic_store(&s->state, kSlotIgnored);
+            return;
+        }
+        s->file = CRXSOpenFile(idx, kind, &f);
+        atomic_store_explicit(&s->state, s->file ? kSlotReady : kSlotIgnored, memory_order_release);
+    });
+}
+
+static void CRXSWrite(void *obj, CRXSKind kind, const AudioStreamBasicDescription *knownFmt,
+                      UInt32 frames, const AudioBufferList *abl) {
+    if (!CRXSIsRecording() || !obj || !abl || frames == 0 || abl->mNumberBuffers == 0 ||
+        !abl->mBuffers[0].mData) return;
+    uintptr_t key = ((uintptr_t)obj) | (uintptr_t)kind;   // con trỏ căn 16 byte, 2 bit thấp rảnh
+
+    int freeIdx = -1;
+    for (int i = 0; i < kMaxSlots; i++) {
+        uintptr_t k = atomic_load_explicit(&gSlots[i].key, memory_order_acquire);
+        if (k == key) {
+            if (atomic_load_explicit(&gSlots[i].state, memory_order_acquire) == kSlotReady)
+                ExtAudioFileWriteAsync(gSlots[i].file, frames, abl);
+            return;
+        }
+        if (k == 0 && freeIdx < 0) freeIdx = i;
+    }
+    if (freeIdx < 0) return;
+    uintptr_t expected = 0;
+    if (atomic_compare_exchange_strong(&gSlots[freeIdx].key, &expected, key)) {
+        atomic_store(&gSlots[freeIdx].state, kSlotPending);
+        CRXSPrepareSlot(freeIdx, obj, kind, knownFmt);
+    }
+}
+
+void CRXSCaptureUnit(AudioUnit unit, CRXSKind kind, UInt32 frames, const AudioBufferList *abl) {
+    CRXSWrite((void *)unit, kind, NULL, frames, abl);
+}
+
+#pragma mark - AudioConverter (daemon)
+
+void CRXSConverterRegister(AudioConverterRef conv, const AudioStreamBasicDescription *dst) {
+    if (!conv || !dst || !CRXSFormatUsable(dst)) return;
+    for (int i = 0; i < kMaxConv; i++) {
+        uintptr_t expected = 0;
+        if (atomic_load(&gConvs[i].conv) == 0 &&
+            atomic_compare_exchange_strong(&gConvs[i].conv, &expected, (uintptr_t)1)) {
+            gConvs[i].dst = *dst;
+            atomic_store_explicit(&gConvs[i].conv, (uintptr_t)conv, memory_order_release);
+            return;
+        }
+    }
+}
+
+void CRXSConverterUnregister(AudioConverterRef conv) {
+    for (int i = 0; i < kMaxConv; i++)
+        if (atomic_load(&gConvs[i].conv) == (uintptr_t)conv) atomic_store(&gConvs[i].conv, 0);
+}
+
+void CRXSCaptureConverter(AudioConverterRef conv, UInt32 frames, const AudioBufferList *abl) {
+    if (!CRXSIsRecording()) return;
+    for (int i = 0; i < kMaxConv; i++) {
+        if (atomic_load_explicit(&gConvs[i].conv, memory_order_acquire) == (uintptr_t)conv) {
+            CRXSWrite((void *)conv, CRXSKindConverter, &gConvs[i].dst, frames, abl);
+            return;
+        }
+    }
+}
+
+#pragma mark - Phiên ghi
+
+static void CRXSStartSession(void) {
+    dispatch_async(gQ, ^{
+        if (CRXSIsRecording()) return;
+        gOutDir = CRXSPickOutDir();
+        if (!gOutDir) { CRXSLog(@"không có thư mục ghi được"); return; }
+        gSessionTag = [NSString stringWithFormat:@"%lld", (long long)([NSDate date].timeIntervalSince1970 * 1000)];
+        atomic_fetch_add(&gGeneration, 1);
+        atomic_store(&gRecording, true);
+        CRXSLog(@"bắt đầu ghi -> %@", gOutDir);
+    });
+}
+
+static void CRXSStopSession(void) {
+    dispatch_async(gQ, ^{
+        if (!CRXSIsRecording()) return;
+        atomic_store(&gRecording, false);
+        atomic_fetch_add(&gGeneration, 1);
+        usleep(300 * 1000); // đợi các render đang chạy kết thúc lần ghi cuối
+        for (int i = 0; i < kMaxSlots; i++) {
+            if (atomic_load(&gSlots[i].state) == kSlotReady && gSlots[i].file) {
+                ExtAudioFileDispose(gSlots[i].file);
+            }
+            gSlots[i].file = NULL;
+            atomic_store(&gSlots[i].state, kSlotEmpty);
+            atomic_store(&gSlots[i].key, 0);
+        }
+        CRXSLog(@"dừng ghi");
+    });
+}
+
+static void CRXSOnStart(CFNotificationCenterRef c, void *o, CFStringRef n, const void *obj, CFDictionaryRef u) { CRXSStartSession(); }
+static void CRXSOnStop(CFNotificationCenterRef c, void *o, CFStringRef n, const void *obj, CFDictionaryRef u) { CRXSStopSession(); }
+
+void CRXSCaptureInit(BOOL isDaemon, NSString *bundleID) {
+    gIsDaemon = isDaemon;
+    gQ = dispatch_queue_create("com.htpn.crxs.capture", DISPATCH_QUEUE_SERIAL);
+    CFNotificationCenterRef dc = CFNotificationCenterGetDarwinNotifyCenter();
+    NSString *startName = isDaemon ? @CRXS_N_START_TEL
+                                   : [@CRXS_N_START_APP stringByAppendingString:bundleID ?: @"?"];
+    CFNotificationCenterAddObserver(dc, NULL, CRXSOnStart, (__bridge CFStringRef)startName, NULL,
+                                    CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(dc, NULL, CRXSOnStop, CFSTR(CRXS_N_STOP), NULL,
+                                    CFNotificationSuspensionBehaviorDeliverImmediately);
+}

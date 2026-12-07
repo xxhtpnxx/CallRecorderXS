@@ -1,0 +1,9 @@
+Package: com.htpn.callrecorderxs
+Name: CallRecorder XS
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: Ghi âm cuộc gọi Điện thoại + Zalo/Messenger/WhatsApp/Telegram/Viber với luật ghi thông minh.
+Maintainer: HTPN
+Author: HTPN
+Section: Tweaks
+Depends: firmware (>= 15.0), mobilesubstrate | ellekit
