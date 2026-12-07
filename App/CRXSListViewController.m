@@ -5,6 +5,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <Contacts/Contacts.h>
 #import <objc/message.h>
+#include <sqlite3.h>
 #import "CRXSAppPickerViewController.h"
 #import "CRXSCalendarViewController.h"
 
@@ -31,8 +32,11 @@ NSString *CRXSFormatSize(unsigned long long b) {
 @property (nonatomic, strong) UIImageView *avatarIcon, *playBadge, *srcIcon, *star;
 @property (nonatomic, strong) UILabel *avatarLetter, *nameL, *subL, *metaL, *timeL;
 @property (nonatomic, strong) UIButton *playB;   // phủ lên avatar: chạm để nghe nhanh
+@property (nonatomic, strong) UIProgressView *prog;
+@property (nonatomic, copy) NSString *metaNormal;
 - (void)configure:(NSDictionary *)r sources:(NSArray *)sources;
 - (void)setPlaying:(BOOL)playing;
+- (void)setActive:(BOOL)active current:(double)cur total:(double)total;
 @end
 
 @implementation CRXSRecordCell
@@ -41,7 +45,7 @@ NSString *CRXSFormatSize(unsigned long long b) {
     if ((self = [super initWithStyle:style reuseIdentifier:rid])) {
         const CGFloat fs = CRXSFontScale();
         const CGFloat A = round(42 * fs);       // cỡ avatar
-        const CGFloat B = round(15 * fs);       // cỡ nút ▶ nhỏ
+        const CGFloat B = round(24 * fs);       // cỡ nút ▶ (to, dễ bấm)
         const CGFloat I = round(17 * fs);       // cỡ icon app
         _avatar = [UIView new];
         _avatar.backgroundColor = UIColor.systemGray2Color;
@@ -57,6 +61,12 @@ NSString *CRXSFormatSize(unsigned long long b) {
         _playBadge.backgroundColor = UIColor.systemBackgroundColor;
         _playBadge.layer.cornerRadius = B / 2;
         _playBadge.clipsToBounds = YES;
+        _playBadge.layer.borderWidth = 2;
+        _playBadge.layer.borderColor = UIColor.systemBackgroundColor.CGColor;
+        _prog = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleBar];
+        _prog.progressTintColor = UIColor.systemOrangeColor;
+        _prog.trackTintColor = [UIColor.systemGrayColor colorWithAlphaComponent:0.3];
+        _prog.hidden = YES;
         _playB = [UIButton buttonWithType:UIButtonTypeCustom];
 
         _nameL = [UILabel new];
@@ -82,7 +92,7 @@ NSString *CRXSFormatSize(unsigned long long b) {
         _star.contentMode = UIViewContentModeScaleAspectFit;
 
         for (UIView *v in @[_avatarIcon, _avatarLetter]) { v.translatesAutoresizingMaskIntoConstraints = NO; [_avatar addSubview:v]; }
-        for (UIView *v in @[_avatar, _playBadge, _playB, _nameL, _subL, _metaL, _timeL, _srcIcon, _star]) {
+        for (UIView *v in @[_avatar, _playBadge, _playB, _nameL, _subL, _metaL, _timeL, _srcIcon, _star, _prog]) {
             v.translatesAutoresizingMaskIntoConstraints = NO;
             [self.contentView addSubview:v];
         }
@@ -101,8 +111,12 @@ NSString *CRXSFormatSize(unsigned long long b) {
             [_avatarIcon.centerYAnchor constraintEqualToAnchor:_avatar.centerYAnchor],
             [_avatarLetter.centerXAnchor constraintEqualToAnchor:_avatar.centerXAnchor],
             [_avatarLetter.centerYAnchor constraintEqualToAnchor:_avatar.centerYAnchor],
-            [_playBadge.trailingAnchor constraintEqualToAnchor:_avatar.trailingAnchor constant:3],
-            [_playBadge.bottomAnchor constraintEqualToAnchor:_avatar.bottomAnchor constant:3],
+            [_playBadge.trailingAnchor constraintEqualToAnchor:_avatar.trailingAnchor constant:6],
+            [_playBadge.bottomAnchor constraintEqualToAnchor:_avatar.bottomAnchor constant:6],
+            [_prog.leadingAnchor constraintEqualToAnchor:_nameL.leadingAnchor],
+            [_prog.trailingAnchor constraintEqualToAnchor:g.trailingAnchor],
+            [_prog.bottomAnchor constraintEqualToAnchor:cv.bottomAnchor constant:-2],
+            [_prog.heightAnchor constraintEqualToConstant:3],
             [_playBadge.widthAnchor constraintEqualToConstant:B], [_playBadge.heightAnchor constraintEqualToConstant:B],
             [_playB.leadingAnchor constraintEqualToAnchor:_avatar.leadingAnchor constant:-6],
             [_playB.trailingAnchor constraintEqualToAnchor:_avatar.trailingAnchor constant:6],
@@ -133,6 +147,14 @@ NSString *CRXSFormatSize(unsigned long long b) {
     return self;
 }
 
+- (void)setActive:(BOOL)active current:(double)cur total:(double)total {
+    self.prog.hidden = !active;
+    if (!active) { self.metaL.text = self.metaNormal; self.metaL.textColor = UIColor.tertiaryLabelColor; return; }
+    self.prog.progress = total > 0 ? (float)(cur / total) : 0;
+    self.metaL.text = [NSString stringWithFormat:@"%@ / %@", CRXSFormatDuration(cur), CRXSFormatDuration(total)];
+    self.metaL.textColor = UIColor.systemOrangeColor;
+}
+
 - (void)setPlaying:(BOOL)playing {
     self.playBadge.image = [UIImage systemImageNamed:playing ? @"pause.circle.fill" : @"play.circle.fill"];
     self.playBadge.tintColor = playing ? UIColor.systemOrangeColor : UIColor.systemBlueColor;
@@ -154,8 +176,11 @@ NSString *CRXSFormatSize(unsigned long long b) {
     BOOL showNumberBelow = number.length && !nameIsNumber;
     self.subL.text = [arrow stringByAppendingString:showNumberBelow ? number : srcName];
 
-    self.metaL.text = [NSString stringWithFormat:@"%@ - %@", CRXSFormatDuration([r[rDuration] doubleValue]),
+    self.metaNormal = [NSString stringWithFormat:@"%@ - %@", CRXSFormatDuration([r[rDuration] doubleValue]),
                        CRXSFormatSize([r[rSize] unsignedLongLongValue])];
+    self.metaL.text = self.metaNormal;
+    self.metaL.textColor = UIColor.tertiaryLabelColor;
+    self.prog.hidden = YES;
     // Giờ (hôm nay) hoặc ngày + giờ (ngày khác)
     static NSDateFormatter *tf, *df;
     if (!tf) { tf = [NSDateFormatter new]; tf.dateFormat = @"HH:mm"; df = [NSDateFormatter new]; df.dateFormat = @"dd/MM HH:mm"; }
@@ -163,15 +188,9 @@ NSString *CRXSFormatSize(unsigned long long b) {
     self.timeL.text = [NSCalendar.currentCalendar isDateInToday:d] ? [tf stringFromDate:d] : [df stringFromDate:d];
     self.star.hidden = ![r[rStarred] boolValue];
 
-    if (!nameIsNumber && name.length && CRXSDigits(name).length < 3) {
-        self.avatarLetter.text = [[name substringToIndex:1] uppercaseString];
-        self.avatarLetter.hidden = NO; self.avatarIcon.hidden = YES;
-        CGFloat hue = (CGFloat)(name.hash % 360) / 360.0;
-        self.avatar.backgroundColor = [UIColor colorWithHue:hue saturation:0.40 brightness:0.62 alpha:1];
-    } else {
-        self.avatarLetter.hidden = YES; self.avatarIcon.hidden = NO;
-        self.avatar.backgroundColor = UIColor.systemGray2Color;
-    }
+    // Avatar cố định: hình người trên nền xám
+    self.avatarLetter.hidden = YES; self.avatarIcon.hidden = NO;
+    self.avatar.backgroundColor = UIColor.systemGray2Color;
 
     // Icon thật của app (Điện thoại, Zalo, Messenger…)
     UIImage *icon = CRXSAppIcon(src);
@@ -278,6 +297,57 @@ void CRXSAssignNumber(UIViewController *host, NSDictionary *r, void (^done)(NSSt
         if (done) done(num);
     }]];
     [host presentViewController:a animated:YES completion:nil];
+}
+
+#pragma mark - Bổ sung số cho bản ghi cũ (từ Lịch sử cuộc gọi)
+
+static NSString *CRXSContactNameForNumber(NSString *num) {
+    @try {
+        NSArray *keys = @[[CNContactFormatter descriptorForRequiredKeysForStyle:CNContactFormatterStyleFullName]];
+        NSArray *cs = [[CNContactStore new] unifiedContactsMatchingPredicate:
+                       [CNContact predicateForContactsMatchingPhoneNumber:[CNPhoneNumber phoneNumberWithStringValue:num]]
+                                                                keysToFetch:keys error:nil];
+        return cs.count ? [CNContactFormatter stringFromContact:cs.firstObject style:CNContactFormatterStyleFullName] : nil;
+    } @catch (__unused id e) { return nil; }
+}
+
+// Trả về số bản ghi đã sửa
+static NSUInteger CRXSBackfillNumbers(void) {
+    NSMutableArray *idx = CRXSLoadIndex();
+    NSMutableArray *todo = [NSMutableArray array];
+    for (NSMutableDictionary *r in idx)
+        if ([r[rSource] isEqualToString:@"telephony"] && !CRXSLooksLikePhone(r[rNumber])) [todo addObject:r];
+    if (!todo.count) return 0;
+
+    sqlite3 *db = NULL;
+    if (sqlite3_open_v2("/var/mobile/Library/CallHistoryDB/CallHistory.storedata", &db, SQLITE_OPEN_READONLY, NULL) != SQLITE_OK) {
+        if (db) sqlite3_close(db);
+        return 0;
+    }
+    sqlite3_stmt *st = NULL;
+    const char *sql = "SELECT ZADDRESS, ZORIGINATED FROM ZCALLRECORD WHERE ZDATE BETWEEN ?1 - 240 AND ?1 + 30 "
+                      "ORDER BY ABS(ZDATE - ?1) LIMIT 1";
+    NSUInteger fixed = 0;
+    if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) == SQLITE_OK) {
+        for (NSMutableDictionary *r in todo) {
+            sqlite3_reset(st);
+            sqlite3_bind_double(st, 1, [r[rDate] timeIntervalSinceReferenceDate]);
+            if (sqlite3_step(st) != SQLITE_ROW) continue;
+            const char *addr = (const char *)sqlite3_column_text(st, 0);
+            if (!addr || !*addr) continue;
+            NSString *num = @(addr);
+            r[rNumber] = num;
+            if (sqlite3_column_type(st, 1) != SQLITE_NULL) r[rOutgoing] = @(sqlite3_column_int(st, 1) != 0);
+            NSString *nm = CRXSContactNameForNumber(num);
+            if (nm.length) r[rName] = nm;
+            else if (![r[rName] length] || !CRXSLooksLikePhone(r[rName])) r[rName] = num;
+            fixed++;
+        }
+        sqlite3_finalize(st);
+    }
+    sqlite3_close(db);
+    if (fixed) CRXSSaveIndex(idx);
+    return fixed;
 }
 
 #pragma mark - Chia sẻ
@@ -438,7 +508,8 @@ void CRXSShareRecord(UIViewController *host, NSDictionary *r, UIView *sourceView
 @property (nonatomic, strong) UIView *headerView;
 @property (nonatomic, strong) NSDate *dayFilter;
 @property (nonatomic, strong) AVAudioPlayer *player;        // phát nhanh ngay trong danh sách
-@property (nonatomic, copy)   NSString *playingID;        // nil = mọi ngày
+@property (nonatomic, copy)   NSString *playingID;
+@property (nonatomic, strong) NSTimer *progTimer;        // nil = mọi ngày
 @end
 
 static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef n, const void *o, CFDictionaryRef u) {
@@ -486,6 +557,13 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self reload]; }
 
 - (void)reload {
+    static BOOL backfilled = NO;
+    if (!backfilled) {
+        backfilled = YES;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            if (CRXSBackfillNumbers()) dispatch_async(dispatch_get_main_queue(), ^{ [self reload]; });
+        });
+    }
     self.all = CRXSLoadIndex();
     [self.all sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [b[rDate] compare:a[rDate]]; }];
     self.sources = CRXSSources(CRXSPrefs());
@@ -801,7 +879,9 @@ static UIImage *CRXSChipIcon(UIImage *img) {
                         [[CRXSRecordCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:rid];
     NSDictionary *r = self.sections[ip.section][ip.row];
     [c configure:r sources:self.sources];
-    [c setPlaying:[r[rID] isEqual:self.playingID] && self.player.playing];
+    BOOL active = [r[rID] isEqual:self.playingID] && self.player;
+    [c setPlaying:active && self.player.playing];
+    [c setActive:active current:self.player.currentTime total:self.player.duration];
     c.playB.accessibilityIdentifier = r[rID];
     [c.playB removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];
     [c.playB addTarget:self action:@selector(playTapped:) forControlEvents:UIControlEventTouchUpInside];
@@ -816,8 +896,18 @@ static UIImage *CRXSChipIcon(UIImage *img) {
 }
 
 - (void)refreshPlayIcons {
-    for (CRXSRecordCell *c in self.tableView.visibleCells)
-        [c setPlaying:[c.playB.accessibilityIdentifier isEqual:self.playingID] && self.player.playing];
+    for (CRXSRecordCell *c in self.tableView.visibleCells) {
+        BOOL active = [c.playB.accessibilityIdentifier isEqual:self.playingID] && self.player;
+        [c setPlaying:active && self.player.playing];
+        [c setActive:active current:self.player.currentTime total:self.player.duration];
+    }
+    BOOL needTimer = self.playingID && self.player.playing;
+    if (needTimer && !self.progTimer) {
+        __weak typeof(self) ws = self;
+        self.progTimer = [NSTimer scheduledTimerWithTimeInterval:0.15 repeats:YES block:^(NSTimer *t) { [ws refreshPlayIcons]; }];
+    } else if (!needTimer) {
+        [self.progTimer invalidate]; self.progTimer = nil;
+    }
 }
 
 - (void)playTapped:(UIButton *)b {
@@ -847,13 +937,16 @@ static UIImage *CRXSChipIcon(UIImage *img) {
 
 - (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)p successfully:(BOOL)ok {
     self.playingID = nil;
+    self.player = nil;
     [self refreshPlayIcons];
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     [self.player stop];
+    self.player = nil;
     self.playingID = nil;
+    [self refreshPlayIcons];
 }
 
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
