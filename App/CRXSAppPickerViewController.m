@@ -11,7 +11,7 @@ UIImage *CRXSAppIcon(NSString *bid) {
     if ([bid isEqualToString:@"telephony"]) bid = @"com.apple.mobilephone";
     SEL sel = NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:");
     if ([UIImage respondsToSelector:sel]) {
-        img = ((UIImage *(*)(id, SEL, NSString *, int, CGFloat))objc_msgSend)(UIImage.class, sel, bid, 0, UIScreen.mainScreen.scale);
+        img = ((UIImage *(*)(id, SEL, NSString *, int, CGFloat))objc_msgSend)(UIImage.class, sel, bid, 2, UIScreen.mainScreen.scale);
     }
     if (img) [cache setObject:img forKey:bid];
     return img;

@@ -20,11 +20,15 @@ NSString *CRXSFormatSize(unsigned long long b) {
 }
 
 #pragma mark - Cell
+// Bố cục kiểu AudioRecorder:
+//  [avatar▶]  Tên / số                         00:42 - 0.3 MB
+//             [icon app] →0865128887         ★ 07/12 21:13
 
 @interface CRXSRecordCell : UITableViewCell
-@property (nonatomic, strong) UILabel *avatar, *nameL, *subL, *infoL;
-@property (nonatomic, strong) UIImageView *srcIcon, *star;
-@property (nonatomic, strong) UIButton *playB;
+@property (nonatomic, strong) UIView *avatar;
+@property (nonatomic, strong) UIImageView *avatarIcon, *playBadge, *srcIcon, *star;
+@property (nonatomic, strong) UILabel *avatarLetter, *nameL, *subL, *metaL, *timeL;
+@property (nonatomic, strong) UIButton *playB;   // phủ lên avatar: chạm để nghe nhanh
 - (void)configure:(NSDictionary *)r sources:(NSArray *)sources;
 - (void)setPlaying:(BOOL)playing;
 @end
@@ -33,111 +37,136 @@ NSString *CRXSFormatSize(unsigned long long b) {
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)rid {
     if ((self = [super initWithStyle:style reuseIdentifier:rid])) {
-        _avatar = [UILabel new];
-        _avatar.textAlignment = NSTextAlignmentCenter;
-        _avatar.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
-        _avatar.textColor = UIColor.whiteColor;
-        _avatar.layer.cornerRadius = 22; _avatar.clipsToBounds = YES;
+        _avatar = [UIView new];
+        _avatar.backgroundColor = UIColor.systemGray2Color;
+        _avatar.layer.cornerRadius = 26;
+        _avatarIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"person"
+            withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightRegular]]];
+        _avatarIcon.tintColor = UIColor.whiteColor;
+        _avatarLetter = [UILabel new];
+        _avatarLetter.font = [UIFont systemFontOfSize:21 weight:UIFontWeightMedium];
+        _avatarLetter.textColor = UIColor.whiteColor;
+        _avatarLetter.textAlignment = NSTextAlignmentCenter;
+        _playBadge = [UIImageView new];
+        _playBadge.backgroundColor = UIColor.systemBackgroundColor;
+        _playBadge.layer.cornerRadius = 10;
+        _playBadge.clipsToBounds = YES;
+        _playB = [UIButton buttonWithType:UIButtonTypeCustom];
 
         _nameL = [UILabel new];
-        _nameL.font = [UIFont systemFontOfSize:17 weight:UIFontWeightMedium];
+        _nameL.font = [UIFont systemFontOfSize:19];
         _subL = [UILabel new];
-        _subL.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightRegular];
+        _subL.font = [UIFont monospacedDigitSystemFontOfSize:17 weight:UIFontWeightRegular];
         _subL.textColor = UIColor.secondaryLabelColor;
-        _infoL = [UILabel new];
-        _infoL.font = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightRegular];
-        _infoL.textColor = UIColor.tertiaryLabelColor;
-        for (UILabel *l in @[_nameL, _subL, _infoL]) l.lineBreakMode = NSLineBreakByTruncatingTail;
+        _metaL = [UILabel new];
+        _metaL.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightRegular];
+        _metaL.textColor = UIColor.tertiaryLabelColor;
+        _metaL.textAlignment = NSTextAlignmentRight;
+        _timeL = [UILabel new];
+        _timeL.font = [UIFont monospacedDigitSystemFontOfSize:18 weight:UIFontWeightRegular];
+        _timeL.textColor = UIColor.systemBlueColor;
+        _timeL.textAlignment = NSTextAlignmentRight;
+        for (UILabel *l in @[_nameL, _subL]) l.lineBreakMode = NSLineBreakByTruncatingTail;
 
         _srcIcon = [UIImageView new];
-        _srcIcon.contentMode = UIViewContentModeScaleAspectFit;
-        _srcIcon.layer.cornerRadius = 4; _srcIcon.clipsToBounds = YES;
-        _star = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"star.fill"]];
+        _srcIcon.contentMode = UIViewContentModeScaleAspectFill;
+        _srcIcon.layer.cornerRadius = 5; _srcIcon.clipsToBounds = YES;
+        _star = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"star"]];
         _star.tintColor = UIColor.systemYellowColor;
         _star.contentMode = UIViewContentModeScaleAspectFit;
 
-        _playB = [UIButton buttonWithType:UIButtonTypeSystem];
-        [self setPlaying:NO];
-
-        UIStackView *nameRow = [[UIStackView alloc] initWithArrangedSubviews:@[_nameL, _star]];
-        nameRow.spacing = 6; nameRow.alignment = UIStackViewAlignmentCenter;
-        UIStackView *subRow = [[UIStackView alloc] initWithArrangedSubviews:@[_srcIcon, _subL]];
-        subRow.spacing = 5; subRow.alignment = UIStackViewAlignmentCenter;
-        UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[nameRow, subRow, _infoL]];
-        text.axis = UILayoutConstraintAxisVertical; text.spacing = 3;
-
-        for (UIView *v in @[_avatar, text, _playB]) {
+        for (UIView *v in @[_avatarIcon, _avatarLetter]) { v.translatesAutoresizingMaskIntoConstraints = NO; [_avatar addSubview:v]; }
+        for (UIView *v in @[_avatar, _playBadge, _playB, _nameL, _subL, _metaL, _timeL, _srcIcon, _star]) {
             v.translatesAutoresizingMaskIntoConstraints = NO;
             [self.contentView addSubview:v];
         }
         [_nameL setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
-        [_star setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [_subL setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        [_metaL setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [_timeL setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
         UILayoutGuide *g = self.contentView.layoutMarginsGuide;
+        UIView *cv = self.contentView;
         [NSLayoutConstraint activateConstraints:@[
             [_avatar.leadingAnchor constraintEqualToAnchor:g.leadingAnchor],
-            [_avatar.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
-            [_avatar.widthAnchor constraintEqualToConstant:44], [_avatar.heightAnchor constraintEqualToConstant:44],
-            [text.leadingAnchor constraintEqualToAnchor:_avatar.trailingAnchor constant:12],
-            [text.trailingAnchor constraintEqualToAnchor:_playB.leadingAnchor constant:-8],
-            [text.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:9],
-            [text.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-9],
-            [_srcIcon.widthAnchor constraintEqualToConstant:16], [_srcIcon.heightAnchor constraintEqualToConstant:16],
-            [_star.widthAnchor constraintEqualToConstant:13], [_star.heightAnchor constraintEqualToConstant:13],
-            [_playB.trailingAnchor constraintEqualToAnchor:g.trailingAnchor],
-            [_playB.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
-            [_playB.widthAnchor constraintEqualToConstant:44], [_playB.heightAnchor constraintEqualToConstant:44],
+            [_avatar.centerYAnchor constraintEqualToAnchor:cv.centerYAnchor],
+            [_avatar.widthAnchor constraintEqualToConstant:52], [_avatar.heightAnchor constraintEqualToConstant:52],
+            [_avatarIcon.centerXAnchor constraintEqualToAnchor:_avatar.centerXAnchor],
+            [_avatarIcon.centerYAnchor constraintEqualToAnchor:_avatar.centerYAnchor],
+            [_avatarLetter.centerXAnchor constraintEqualToAnchor:_avatar.centerXAnchor],
+            [_avatarLetter.centerYAnchor constraintEqualToAnchor:_avatar.centerYAnchor],
+            [_playBadge.trailingAnchor constraintEqualToAnchor:_avatar.trailingAnchor constant:3],
+            [_playBadge.bottomAnchor constraintEqualToAnchor:_avatar.bottomAnchor constant:3],
+            [_playBadge.widthAnchor constraintEqualToConstant:20], [_playBadge.heightAnchor constraintEqualToConstant:20],
+            [_playB.leadingAnchor constraintEqualToAnchor:_avatar.leadingAnchor constant:-6],
+            [_playB.trailingAnchor constraintEqualToAnchor:_avatar.trailingAnchor constant:6],
+            [_playB.topAnchor constraintEqualToAnchor:_avatar.topAnchor constant:-6],
+            [_playB.bottomAnchor constraintEqualToAnchor:_avatar.bottomAnchor constant:6],
+
+            [_nameL.leadingAnchor constraintEqualToAnchor:_avatar.trailingAnchor constant:14],
+            [_nameL.topAnchor constraintEqualToAnchor:cv.topAnchor constant:12],
+            [_nameL.trailingAnchor constraintLessThanOrEqualToAnchor:_metaL.leadingAnchor constant:-8],
+            [_metaL.trailingAnchor constraintEqualToAnchor:g.trailingAnchor],
+            [_metaL.firstBaselineAnchor constraintEqualToAnchor:_nameL.firstBaselineAnchor],
+
+            [_srcIcon.leadingAnchor constraintEqualToAnchor:_nameL.leadingAnchor],
+            [_srcIcon.centerYAnchor constraintEqualToAnchor:_subL.centerYAnchor],
+            [_srcIcon.widthAnchor constraintEqualToConstant:22], [_srcIcon.heightAnchor constraintEqualToConstant:22],
+            [_subL.leadingAnchor constraintEqualToAnchor:_srcIcon.trailingAnchor constant:6],
+            [_subL.topAnchor constraintEqualToAnchor:_nameL.bottomAnchor constant:6],
+            [_subL.bottomAnchor constraintEqualToAnchor:cv.bottomAnchor constant:-12],
+            [_subL.trailingAnchor constraintLessThanOrEqualToAnchor:_star.leadingAnchor constant:-6],
+            [_timeL.trailingAnchor constraintEqualToAnchor:g.trailingAnchor],
+            [_timeL.firstBaselineAnchor constraintEqualToAnchor:_subL.firstBaselineAnchor],
+            [_star.trailingAnchor constraintEqualToAnchor:_timeL.leadingAnchor constant:-6],
+            [_star.centerYAnchor constraintEqualToAnchor:_timeL.centerYAnchor],
+            [_star.widthAnchor constraintEqualToConstant:18], [_star.heightAnchor constraintEqualToConstant:18],
         ]];
+        [self setPlaying:NO];
     }
     return self;
 }
 
 - (void)setPlaying:(BOOL)playing {
-    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:34];
-    [self.playB setImage:[UIImage systemImageNamed:playing ? @"pause.circle.fill" : @"play.circle.fill" withConfiguration:cfg]
-                forState:UIControlStateNormal];
-    self.playB.tintColor = playing ? UIColor.systemOrangeColor : UIColor.systemBlueColor;
+    self.playBadge.image = [UIImage systemImageNamed:playing ? @"pause.circle.fill" : @"play.circle.fill"];
+    self.playBadge.tintColor = playing ? UIColor.systemOrangeColor : UIColor.systemBlueColor;
+    self.avatar.layer.borderWidth = playing ? 2 : 0;
+    self.avatar.layer.borderColor = UIColor.systemOrangeColor.CGColor;
 }
 
 - (void)configure:(NSDictionary *)r sources:(NSArray *)sources {
     NSString *src = r[rSource];
-    BOOL tel = [src isEqualToString:@"telephony"];
     NSString *number = r[rNumber] ?: @"";
     NSString *name = r[rName] ?: @"";
     BOOL nameIsNumber = !name.length || [CRXSDigits(name) isEqualToString:CRXSDigits(number)];
 
-    // Dòng 1: tên danh bạ, không có thì hiện số
     self.nameL.text = !nameIsNumber ? name : (number.length ? number : @"Không rõ số");
-    // Dòng 2: chiều gọi + số điện thoại (hoặc tên nguồn)
-    NSString *arrow = [r[rOutgoing] boolValue] ? @"↗ Gọi đi" : @"↙ Gọi đến";
-    NSString *who = number.length ? number : CRXSSourceNameIn(sources, src);
-    if (nameIsNumber && number.length) who = CRXSSourceNameIn(sources, src);
-    self.subL.text = [NSString stringWithFormat:@"%@ · %@", arrow, who];
-    self.subL.textColor = [r[rOutgoing] boolValue] ? UIColor.systemGreenColor : UIColor.systemBlueColor;
-    // Dòng 3: ngày giờ · thời lượng · dung lượng
-    static NSDateFormatter *df;
-    if (!df) { df = [NSDateFormatter new]; df.dateFormat = @"dd/MM/yyyy HH:mm"; }
-    NSString *note = [r[rNote] length] ? [@" · ✎ " stringByAppendingString:r[rNote]] : @"";
-    self.infoL.text = [NSString stringWithFormat:@"%@ · %@ · %@%@", [df stringFromDate:r[rDate]],
-                       CRXSFormatDuration([r[rDuration] doubleValue]),
-                       CRXSFormatSize([r[rSize] unsignedLongLongValue]), note];
+    NSString *arrow = [r[rOutgoing] boolValue] ? @"→" : @"←";
+    self.subL.text = [arrow stringByAppendingString:number.length ? number : (name.length ? name : CRXSSourceNameIn(sources, src))];
 
-    if (!nameIsNumber) {
-        self.avatar.text = [[name substringToIndex:1] uppercaseString];
-        self.avatar.attributedText = nil;
-        self.avatar.text = [[name substringToIndex:1] uppercaseString];
+    self.metaL.text = [NSString stringWithFormat:@"%@ - %@", CRXSFormatDuration([r[rDuration] doubleValue]),
+                       CRXSFormatSize([r[rSize] unsignedLongLongValue])];
+    // Giờ (hôm nay) hoặc ngày + giờ (ngày khác)
+    static NSDateFormatter *tf, *df;
+    if (!tf) { tf = [NSDateFormatter new]; tf.dateFormat = @"HH:mm"; df = [NSDateFormatter new]; df.dateFormat = @"dd/MM HH:mm"; }
+    NSDate *d = r[rDate];
+    self.timeL.text = [NSCalendar.currentCalendar isDateInToday:d] ? [tf stringFromDate:d] : [df stringFromDate:d];
+    self.star.hidden = ![r[rStarred] boolValue];
+
+    if (!nameIsNumber && name.length && CRXSDigits(name).length < 3) {
+        self.avatarLetter.text = [[name substringToIndex:1] uppercaseString];
+        self.avatarLetter.hidden = NO; self.avatarIcon.hidden = YES;
         CGFloat hue = (CGFloat)(name.hash % 360) / 360.0;
-        self.avatar.backgroundColor = [UIColor colorWithHue:hue saturation:0.45 brightness:0.65 alpha:1];
+        self.avatar.backgroundColor = [UIColor colorWithHue:hue saturation:0.40 brightness:0.62 alpha:1];
     } else {
-        NSTextAttachment *att = [NSTextAttachment new];
-        att.image = [[UIImage systemImageNamed:@"person.fill"] imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
-        self.avatar.attributedText = [NSAttributedString attributedStringWithAttachment:att];
-        self.avatar.backgroundColor = UIColor.systemGrayColor;
+        self.avatarLetter.hidden = YES; self.avatarIcon.hidden = NO;
+        self.avatar.backgroundColor = UIColor.systemGray2Color;
     }
 
-    UIImage *appIcon = tel ? nil : CRXSAppIcon(src);
-    self.srcIcon.image = appIcon ?: [UIImage systemImageNamed:tel ? @"phone.circle.fill" : @"video.bubble.left.fill"];
-    self.srcIcon.tintColor = tel ? UIColor.systemGreenColor : UIColor.systemBlueColor;
-    self.star.hidden = ![r[rStarred] boolValue];
+    // Icon thật của app (Điện thoại, Zalo, Messenger…)
+    UIImage *icon = CRXSAppIcon(src);
+    self.srcIcon.image = icon ?: [UIImage systemImageNamed:@"phone.circle.fill"];
+    self.srcIcon.tintColor = UIColor.systemGreenColor;
 }
 
 @end
@@ -170,7 +199,8 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
     [super viewDidLoad];
     self.title = @"Ghi âm XS";
     self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 84;
+    self.tableView.estimatedRowHeight = 88;
+    self.tableView.separatorInset = UIEdgeInsetsMake(0, 82, 0, 0);
     self.tableView.allowsMultipleSelectionDuringEditing = YES;
     [self.tableView registerClass:CRXSRecordCell.class forCellReuseIdentifier:@"r"];
 
@@ -335,11 +365,10 @@ static UIImage *CRXSChipIcon(UIImage *img) {
         [self.chipStack addArrangedSubview:d];
     }
     [self.chipStack addArrangedSubview:[self chip:[NSString stringWithFormat:@"Tất cả %lu", (unsigned long)self.all.count]
-                                              key:@"all" icon:nil]];
+                                              key:@"all" icon:CRXSChipIcon(CRXSAppIcon(NSBundle.mainBundle.bundleIdentifier))]];
     for (NSDictionary *src in self.sources) {
         NSString *sid = src[sID];
-        UIImage *icon = [sid isEqualToString:@"telephony"]
-            ? [UIImage systemImageNamed:@"phone.fill"] : CRXSChipIcon(CRXSAppIcon(sid));
+        UIImage *icon = CRXSChipIcon(CRXSAppIcon(sid)) ?: [UIImage systemImageNamed:@"phone.fill"];
         NSString *t = [NSString stringWithFormat:@"%@%@ %ld", [src[sOn] boolValue] ? @"" : @"⏸ ",
                        src[sName], (long)counts[sid].integerValue];
         [self.chipStack addArrangedSubview:[self chip:t key:sid icon:icon]];
