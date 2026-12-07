@@ -36,6 +36,8 @@
         @{@"h": @"Chung", @"rows": @[
             SW(kEnabled, @"Bật ghi âm cuộc gọi", YES),
             @{@"t": @"seg", @"k": kMode, @"l": @"Ghi", @"o": @[@"Tất cả", @"Số lạ", @"Danh bạ"]}]},
+        @{@"h": @"Giao diện", @"f": @"Cỡ chữ áp dụng cho danh sách bản ghi và các mục.", @"rows": @[
+            @{@"t": @"seg", @"k": kFontSize, @"l": @"Cỡ chữ", @"d": @1, @"o": @[@"Nhỏ", @"Vừa", @"Lớn", @"Rất lớn"]}]},
         @{@"h": @"Nguồn ghi âm",
           @"f": @"Giữ lâu một mục trên màn hình chính để đổi tên. Vuốt trái để xoá app khỏi danh sách (bản ghi cũ vẫn giữ). App mới thêm cần mở lại mới bắt đầu ghi.",
           @"rows": srcRows},
@@ -96,7 +98,7 @@
         c.selectionStyle = UITableViewCellSelectionStyleNone;
     } else if ([t isEqualToString:@"seg"]) {
         UISegmentedControl *sg = [[UISegmentedControl alloc] initWithItems:row[@"o"]];
-        sg.selectedSegmentIndex = CRXSPrefInt(self.prefs, k, 0);
+        sg.selectedSegmentIndex = CRXSPrefInt(self.prefs, k, [row[@"d"] integerValue]);
         sg.accessibilityIdentifier = k;
         [sg addTarget:self action:@selector(segmented:) forControlEvents:UIControlEventValueChanged];
         c.accessoryView = sg;

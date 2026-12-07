@@ -24,6 +24,8 @@
 	<key>UILaunchScreen</key><dict/>
 	<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
 	<key>UIBackgroundModes</key><array><string>audio</string></array>
+	<key>NSPhotoLibraryAddUsageDescription</key><string>Lưu bản ghi âm khi chia sẻ</string>
+	<key>NSContactsUsageDescription</key><string>Hiện tên người gọi từ danh bạ</string>
 	<key>NSFaceIDUsageDescription</key><string>Khoá ứng dụng ghi âm bằng Face ID</string>
 </dict>
 </plist>

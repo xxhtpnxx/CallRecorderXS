@@ -2,18 +2,72 @@
 #import "CRXSShared.h"
 #import <objc/message.h>
 
+static id CRXSKV(id o, NSString *k);
+
+// Icon "Điện thoại": nền xanh lá + ống nghe trắng (không phụ thuộc file hệ thống)
+static UIImage *CRXSDrawPhoneIcon(void) {
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(60, 60)];
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [[UIColor colorWithRed:0.20 green:0.80 blue:0.35 alpha:1] setFill];
+        [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 60, 60) cornerRadius:14] fill];
+        UIImage *ph = [[UIImage systemImageNamed:@"phone.fill" withConfiguration:
+                        [UIImageSymbolConfiguration configurationWithPointSize:30 weight:UIImageSymbolWeightSemibold]]
+                       imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+        [ph drawInRect:CGRectMake((60 - ph.size.width) / 2, (60 - ph.size.height) / 2, ph.size.width, ph.size.height)];
+    }];
+}
+
+// Đọc file icon PNG trong thư mục .app (AppIcon60x60@3x.png …)
+static UIImage *CRXSIconFromBundlePath(NSString *bundlePath) {
+    if (!bundlePath) return nil;
+    NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[bundlePath stringByAppendingPathComponent:@"Info.plist"]];
+    NSMutableArray *names = [NSMutableArray array];
+    NSDictionary *prim = info[@"CFBundleIcons"][@"CFBundlePrimaryIcon"];
+    if ([prim[@"CFBundleIconFiles"] isKindOfClass:NSArray.class]) [names addObjectsFromArray:prim[@"CFBundleIconFiles"]];
+    if ([prim[@"CFBundleIconName"] isKindOfClass:NSString.class]) [names addObject:prim[@"CFBundleIconName"]];
+    if ([info[@"CFBundleIconFiles"] isKindOfClass:NSArray.class]) [names addObjectsFromArray:info[@"CFBundleIconFiles"]];
+    [names addObject:@"AppIcon"];
+
+    NSArray *files = [NSFileManager.defaultManager contentsOfDirectoryAtPath:bundlePath error:nil];
+    NSString *best = nil; NSUInteger bestScore = 0;
+    for (NSString *f in files) {
+        if (![f.pathExtension.lowercaseString isEqualToString:@"png"]) continue;
+        BOOL match = NO;
+        for (NSString *n in names) if (n.length && [f hasPrefix:[n stringByDeletingPathExtension]]) match = YES;
+        if (!match || [f containsString:@"~ipad"]) continue;
+        // Ưu tiên 60x60@3x > 60x60@2x > còn lại
+        NSUInteger score = 1 + ([f containsString:@"60x60"] ? 10 : 0) + ([f containsString:@"@3x"] ? 3 : [f containsString:@"@2x"] ? 2 : 0);
+        if (score > bestScore) { bestScore = score; best = f; }
+    }
+    return best ? [UIImage imageWithContentsOfFile:[bundlePath stringByAppendingPathComponent:best]] : nil;
+}
+
 UIImage *CRXSAppIcon(NSString *bid) {
     static NSCache *cache;
     if (!cache) cache = [NSCache new];
     if (!bid) return nil;
     UIImage *img = [cache objectForKey:bid];
     if (img) return img;
-    if ([bid isEqualToString:@"telephony"]) bid = @"com.apple.mobilephone";
-    SEL sel = NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:");
-    if ([UIImage respondsToSelector:sel]) {
-        img = ((UIImage *(*)(id, SEL, NSString *, int, CGFloat))objc_msgSend)(UIImage.class, sel, bid, 2, UIScreen.mainScreen.scale);
+
+    if ([bid isEqualToString:@"telephony"]) {
+        img = CRXSDrawPhoneIcon();
+    } else if ([bid isEqualToString:NSBundle.mainBundle.bundleIdentifier]) {
+        img = CRXSIconFromBundlePath(NSBundle.mainBundle.bundlePath);
+    } else {
+        Class LSAP = NSClassFromString(@"LSApplicationProxy");
+        id proxy = ((id (*)(id, SEL, NSString *))objc_msgSend)(LSAP, NSSelectorFromString(@"applicationProxyForIdentifier:"), bid);
+        NSURL *url = CRXSKV(proxy, @"bundleURL");
+        img = CRXSIconFromBundlePath(url.path);
+        if (!img) {
+            SEL sel = NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:");
+            if ([UIImage respondsToSelector:sel])
+                img = ((UIImage *(*)(id, SEL, NSString *, int, CGFloat))objc_msgSend)(UIImage.class, sel, bid, 2, UIScreen.mainScreen.scale);
+        }
     }
-    if (img) [cache setObject:img forKey:bid];
+    if (img) {
+        img = [img imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal]; // không bị tô màu
+        [cache setObject:img forKey:bid];
+    }
     return img;
 }
 

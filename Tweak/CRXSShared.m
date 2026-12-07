@@ -50,6 +50,18 @@ NSString *CRXSDigits(NSString *s) {
     return o;
 }
 
+BOOL CRXSLooksLikePhone(NSString *s) {
+    if (s.length < 3) return NO;
+    NSCharacterSet *ok = [NSCharacterSet characterSetWithCharactersInString:@"0123456789+-() ."];
+    return [s stringByTrimmingCharactersInSet:ok].length == 0 && CRXSDigits(s).length >= 3;
+}
+
+double CRXSFontScale(void) {
+    NSInteger i = CRXSPrefInt(CRXSPrefs(), kFontSize, 1);
+    const double f[] = {0.88, 1.0, 1.12, 1.25};
+    return f[MAX(0, MIN(3, i))];
+}
+
 BOOL CRXSNumberMatchesList(NSString *number, NSString *list) {
     if (!number.length || !list.length) return NO;
     NSString *num = CRXSDigits(number);

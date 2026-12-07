@@ -175,10 +175,7 @@
 }
 
 - (void)share:(UIBarButtonItem *)item {
-    UIActivityViewController *av = [[UIActivityViewController alloc]
-        initWithActivityItems:@[[NSURL fileURLWithPath:[self path]]] applicationActivities:nil];
-    av.popoverPresentationController.barButtonItem = item;
-    [self presentViewController:av animated:YES completion:nil];
+    CRXSShareRecord(self, self.record, self.view, item);
 }
 
 @end

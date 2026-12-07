@@ -37,40 +37,44 @@ NSString *CRXSFormatSize(unsigned long long b) {
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)rid {
     if ((self = [super initWithStyle:style reuseIdentifier:rid])) {
+        const CGFloat fs = CRXSFontScale();
+        const CGFloat A = round(42 * fs);       // cỡ avatar
+        const CGFloat B = round(15 * fs);       // cỡ nút ▶ nhỏ
+        const CGFloat I = round(17 * fs);       // cỡ icon app
         _avatar = [UIView new];
         _avatar.backgroundColor = UIColor.systemGray2Color;
-        _avatar.layer.cornerRadius = 26;
+        _avatar.layer.cornerRadius = A / 2;
         _avatarIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"person"
-            withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightRegular]]];
+            withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:18 * fs weight:UIImageSymbolWeightRegular]]];
         _avatarIcon.tintColor = UIColor.whiteColor;
         _avatarLetter = [UILabel new];
-        _avatarLetter.font = [UIFont systemFontOfSize:21 weight:UIFontWeightMedium];
+        _avatarLetter.font = [UIFont systemFontOfSize:17 * fs weight:UIFontWeightMedium];
         _avatarLetter.textColor = UIColor.whiteColor;
         _avatarLetter.textAlignment = NSTextAlignmentCenter;
         _playBadge = [UIImageView new];
         _playBadge.backgroundColor = UIColor.systemBackgroundColor;
-        _playBadge.layer.cornerRadius = 10;
+        _playBadge.layer.cornerRadius = B / 2;
         _playBadge.clipsToBounds = YES;
         _playB = [UIButton buttonWithType:UIButtonTypeCustom];
 
         _nameL = [UILabel new];
-        _nameL.font = [UIFont systemFontOfSize:19];
+        _nameL.font = [UIFont systemFontOfSize:16 * fs weight:UIFontWeightMedium];
         _subL = [UILabel new];
-        _subL.font = [UIFont monospacedDigitSystemFontOfSize:17 weight:UIFontWeightRegular];
+        _subL.font = [UIFont monospacedDigitSystemFontOfSize:14 * fs weight:UIFontWeightRegular];
         _subL.textColor = UIColor.secondaryLabelColor;
         _metaL = [UILabel new];
-        _metaL.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightRegular];
+        _metaL.font = [UIFont monospacedDigitSystemFontOfSize:12.5 * fs weight:UIFontWeightRegular];
         _metaL.textColor = UIColor.tertiaryLabelColor;
         _metaL.textAlignment = NSTextAlignmentRight;
         _timeL = [UILabel new];
-        _timeL.font = [UIFont monospacedDigitSystemFontOfSize:18 weight:UIFontWeightRegular];
+        _timeL.font = [UIFont monospacedDigitSystemFontOfSize:14.5 * fs weight:UIFontWeightRegular];
         _timeL.textColor = UIColor.systemBlueColor;
         _timeL.textAlignment = NSTextAlignmentRight;
         for (UILabel *l in @[_nameL, _subL]) l.lineBreakMode = NSLineBreakByTruncatingTail;
 
         _srcIcon = [UIImageView new];
         _srcIcon.contentMode = UIViewContentModeScaleAspectFill;
-        _srcIcon.layer.cornerRadius = 5; _srcIcon.clipsToBounds = YES;
+        _srcIcon.layer.cornerRadius = round(I * 0.23); _srcIcon.clipsToBounds = YES;
         _star = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"star"]];
         _star.tintColor = UIColor.systemYellowColor;
         _star.contentMode = UIViewContentModeScaleAspectFit;
@@ -90,37 +94,37 @@ NSString *CRXSFormatSize(unsigned long long b) {
         [NSLayoutConstraint activateConstraints:@[
             [_avatar.leadingAnchor constraintEqualToAnchor:g.leadingAnchor],
             [_avatar.centerYAnchor constraintEqualToAnchor:cv.centerYAnchor],
-            [_avatar.widthAnchor constraintEqualToConstant:52], [_avatar.heightAnchor constraintEqualToConstant:52],
+            [_avatar.widthAnchor constraintEqualToConstant:A], [_avatar.heightAnchor constraintEqualToConstant:A],
             [_avatarIcon.centerXAnchor constraintEqualToAnchor:_avatar.centerXAnchor],
             [_avatarIcon.centerYAnchor constraintEqualToAnchor:_avatar.centerYAnchor],
             [_avatarLetter.centerXAnchor constraintEqualToAnchor:_avatar.centerXAnchor],
             [_avatarLetter.centerYAnchor constraintEqualToAnchor:_avatar.centerYAnchor],
             [_playBadge.trailingAnchor constraintEqualToAnchor:_avatar.trailingAnchor constant:3],
             [_playBadge.bottomAnchor constraintEqualToAnchor:_avatar.bottomAnchor constant:3],
-            [_playBadge.widthAnchor constraintEqualToConstant:20], [_playBadge.heightAnchor constraintEqualToConstant:20],
+            [_playBadge.widthAnchor constraintEqualToConstant:B], [_playBadge.heightAnchor constraintEqualToConstant:B],
             [_playB.leadingAnchor constraintEqualToAnchor:_avatar.leadingAnchor constant:-6],
             [_playB.trailingAnchor constraintEqualToAnchor:_avatar.trailingAnchor constant:6],
             [_playB.topAnchor constraintEqualToAnchor:_avatar.topAnchor constant:-6],
             [_playB.bottomAnchor constraintEqualToAnchor:_avatar.bottomAnchor constant:6],
 
-            [_nameL.leadingAnchor constraintEqualToAnchor:_avatar.trailingAnchor constant:14],
-            [_nameL.topAnchor constraintEqualToAnchor:cv.topAnchor constant:12],
+            [_nameL.leadingAnchor constraintEqualToAnchor:_avatar.trailingAnchor constant:11],
+            [_nameL.topAnchor constraintEqualToAnchor:cv.topAnchor constant:7],
             [_nameL.trailingAnchor constraintLessThanOrEqualToAnchor:_metaL.leadingAnchor constant:-8],
             [_metaL.trailingAnchor constraintEqualToAnchor:g.trailingAnchor],
             [_metaL.firstBaselineAnchor constraintEqualToAnchor:_nameL.firstBaselineAnchor],
 
             [_srcIcon.leadingAnchor constraintEqualToAnchor:_nameL.leadingAnchor],
             [_srcIcon.centerYAnchor constraintEqualToAnchor:_subL.centerYAnchor],
-            [_srcIcon.widthAnchor constraintEqualToConstant:22], [_srcIcon.heightAnchor constraintEqualToConstant:22],
-            [_subL.leadingAnchor constraintEqualToAnchor:_srcIcon.trailingAnchor constant:6],
-            [_subL.topAnchor constraintEqualToAnchor:_nameL.bottomAnchor constant:6],
-            [_subL.bottomAnchor constraintEqualToAnchor:cv.bottomAnchor constant:-12],
+            [_srcIcon.widthAnchor constraintEqualToConstant:I], [_srcIcon.heightAnchor constraintEqualToConstant:I],
+            [_subL.leadingAnchor constraintEqualToAnchor:_srcIcon.trailingAnchor constant:5],
+            [_subL.topAnchor constraintEqualToAnchor:_nameL.bottomAnchor constant:3],
+            [_subL.bottomAnchor constraintEqualToAnchor:cv.bottomAnchor constant:-7],
             [_subL.trailingAnchor constraintLessThanOrEqualToAnchor:_star.leadingAnchor constant:-6],
             [_timeL.trailingAnchor constraintEqualToAnchor:g.trailingAnchor],
             [_timeL.firstBaselineAnchor constraintEqualToAnchor:_subL.firstBaselineAnchor],
             [_star.trailingAnchor constraintEqualToAnchor:_timeL.leadingAnchor constant:-6],
             [_star.centerYAnchor constraintEqualToAnchor:_timeL.centerYAnchor],
-            [_star.widthAnchor constraintEqualToConstant:18], [_star.heightAnchor constraintEqualToConstant:18],
+            [_star.widthAnchor constraintEqualToConstant:14], [_star.heightAnchor constraintEqualToConstant:14],
         ]];
         [self setPlaying:NO];
     }
@@ -138,11 +142,15 @@ NSString *CRXSFormatSize(unsigned long long b) {
     NSString *src = r[rSource];
     NSString *number = r[rNumber] ?: @"";
     NSString *name = r[rName] ?: @"";
-    BOOL nameIsNumber = !name.length || [CRXSDigits(name) isEqualToString:CRXSDigits(number)];
+    if (!CRXSLooksLikePhone(number)) number = @"";            // ID nội bộ của Zalo/Messenger…
+    BOOL nameIsNumber = !name.length || [name isEqualToString:r[rNumber] ?: @""] ||
+                        (number.length && [CRXSDigits(name) isEqualToString:CRXSDigits(number)]);
+    NSString *srcName = CRXSSourceNameIn(sources, src);
 
-    self.nameL.text = !nameIsNumber ? name : (number.length ? number : @"Không rõ số");
+    self.nameL.text = !nameIsNumber ? name : (number.length ? number : ([src isEqualToString:@"telephony"] ? @"Không rõ số" : srcName));
     NSString *arrow = [r[rOutgoing] boolValue] ? @"→" : @"←";
-    self.subL.text = [arrow stringByAppendingString:number.length ? number : (name.length ? name : CRXSSourceNameIn(sources, src))];
+    BOOL showNumberBelow = number.length && !nameIsNumber;
+    self.subL.text = [arrow stringByAppendingString:showNumberBelow ? number : srcName];
 
     self.metaL.text = [NSString stringWithFormat:@"%@ - %@", CRXSFormatDuration([r[rDuration] doubleValue]),
                        CRXSFormatSize([r[rSize] unsignedLongLongValue])];
@@ -165,8 +173,116 @@ NSString *CRXSFormatSize(unsigned long long b) {
 
     // Icon thật của app (Điện thoại, Zalo, Messenger…)
     UIImage *icon = CRXSAppIcon(src);
-    self.srcIcon.image = icon ?: [UIImage systemImageNamed:@"phone.circle.fill"];
-    self.srcIcon.tintColor = UIColor.systemGreenColor;
+    self.srcIcon.image = icon ?: [UIImage systemImageNamed:@"app.fill"];
+    self.srcIcon.tintColor = UIColor.systemGrayColor;
+}
+
+@end
+
+#pragma mark - Chia sẻ
+
+static NSURL *CRXSShareCopy(NSDictionary *r) {
+    NSString *src = [CRXS_REC_DIR stringByAppendingPathComponent:r[rFile] ?: @""];
+    if (![NSFileManager.defaultManager fileExistsAtPath:src]) return nil;
+    NSString *who = [r[rName] length] ? r[rName] : ([r[rNumber] length] ? r[rNumber] : @"GhiAm");
+    NSCharacterSet *bad = [NSCharacterSet characterSetWithCharactersInString:@"/\\:*?\"<>|\n\r\t"];
+    who = [[who componentsSeparatedByCharactersInSet:bad] componentsJoinedByString:@"_"];
+    if (who.length > 40) who = [who substringToIndex:40];
+    NSDateFormatter *df = [NSDateFormatter new];
+    df.dateFormat = @"yyyyMMdd_HHmm";
+    NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"share"];
+    [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
+    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *dst = [dir stringByAppendingPathComponent:
+                     [NSString stringWithFormat:@"%@_%@.m4a", who, [df stringFromDate:r[rDate]] ?: @"call"]];
+    if (![NSFileManager.defaultManager copyItemAtPath:src toPath:dst error:nil]) return nil;
+    return [NSURL fileURLWithPath:dst];
+}
+
+void CRXSShareRecord(UIViewController *host, NSDictionary *r, UIView *sourceView, UIBarButtonItem *barItem) {
+    NSURL *u = CRXSShareCopy(r);
+    if (!u) {
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Không tìm thấy file"
+                                                                   message:@"File ghi âm đã bị xoá hoặc bị lỗi."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+        [host presentViewController:a animated:YES completion:nil];
+        return;
+    }
+    UIAlertController *sh = [UIAlertController alertControllerWithTitle:u.lastPathComponent message:nil
+                                                         preferredStyle:UIAlertControllerStyleActionSheet];
+    [sh addAction:[UIAlertAction actionWithTitle:@"Chia sẻ (Zalo, Messenger, AirDrop…)" style:UIAlertActionStyleDefault
+                                         handler:^(UIAlertAction *x) {
+        UIActivityViewController *av = [[UIActivityViewController alloc] initWithActivityItems:@[u] applicationActivities:nil];
+        av.popoverPresentationController.sourceView = sourceView ?: host.view;
+        if (barItem) av.popoverPresentationController.barButtonItem = barItem;
+        [host presentViewController:av animated:YES completion:nil];
+    }]];
+    [sh addAction:[UIAlertAction actionWithTitle:@"Lưu vào Tệp" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        UIDocumentPickerViewController *dp = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[u] asCopy:YES];
+        [host presentViewController:dp animated:YES completion:nil];
+    }]];
+    [sh addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    sh.popoverPresentationController.sourceView = sourceView ?: host.view;
+    if (barItem) sh.popoverPresentationController.barButtonItem = barItem;
+    [host presentViewController:sh animated:YES completion:nil];
+}
+
+#pragma mark - Flow (mục xếp hàng, căn giữa)
+
+@interface CRXSFlowView : UIView
+@property (nonatomic) CGFloat spacing, lineSpacing;
+- (CGFloat)heightForWidth:(CGFloat)w;
+@end
+
+@implementation CRXSFlowView
+
+- (NSArray<NSArray<UIView *> *> *)linesForWidth:(CGFloat)w {
+    NSMutableArray *lines = [NSMutableArray array];
+    NSMutableArray *cur = [NSMutableArray array];
+    CGFloat x = 0;
+    for (UIView *v in self.subviews) {
+        CGSize sz = [v sizeThatFits:CGSizeMake(w, CGFLOAT_MAX)];
+        sz.width = MIN(sz.width, w);
+        if (cur.count && x + sz.width > w) { [lines addObject:cur]; cur = [NSMutableArray array]; x = 0; }
+        [cur addObject:v];
+        x += sz.width + self.spacing;
+    }
+    if (cur.count) [lines addObject:cur];
+    return lines;
+}
+
+- (CGFloat)heightForWidth:(CGFloat)w {
+    CGFloat h = 0;
+    for (NSArray *line in [self linesForWidth:w]) {
+        CGFloat lh = 0;
+        for (UIView *v in line) lh = MAX(lh, [v sizeThatFits:CGSizeMake(w, CGFLOAT_MAX)].height);
+        h += lh + (h > 0 ? self.lineSpacing : 0);
+    }
+    return h;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat w = self.bounds.size.width, y = 0;
+    for (NSArray *line in [self linesForWidth:w]) {
+        CGFloat total = 0, lh = 0;
+        NSMutableArray *sizes = [NSMutableArray array];
+        for (UIView *v in line) {
+            CGSize sz = [v sizeThatFits:CGSizeMake(w, CGFLOAT_MAX)];
+            sz.width = MIN(sz.width, w);
+            [sizes addObject:[NSValue valueWithCGSize:sz]];
+            total += sz.width; lh = MAX(lh, sz.height);
+        }
+        total += self.spacing * (line.count - 1);
+        CGFloat x = floor((w - total) / 2);
+        for (NSUInteger i = 0; i < line.count; i++) {
+            CGSize sz = [sizes[i] CGSizeValue];
+            ((UIView *)line[i]).frame = CGRectMake(x, y + (lh - sz.height) / 2, sz.width, sz.height);
+            x += sz.width + self.spacing;
+        }
+        y += lh + self.lineSpacing;
+    }
 }
 
 @end
@@ -181,8 +297,8 @@ NSString *CRXSFormatSize(unsigned long long b) {
 @property (nonatomic, strong) UILabel *headerLabel;
 @property (nonatomic, strong) NSArray<NSMutableDictionary *> *sources;
 @property (nonatomic, copy)   NSString *filterKey;     // "all", "star" hoặc id nguồn
-@property (nonatomic, strong) UIScrollView *chipScroll;
-@property (nonatomic, strong) UIStackView *chipStack;
+@property (nonatomic, strong) CRXSFlowView *chipFlow;
+@property (nonatomic, strong) UIView *headerView;
 @property (nonatomic, strong) NSDate *dayFilter;
 @property (nonatomic, strong) AVAudioPlayer *player;        // phát nhanh ngay trong danh sách
 @property (nonatomic, copy)   NSString *playingID;        // nil = mọi ngày
@@ -199,10 +315,11 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
     [super viewDidLoad];
     self.title = @"Ghi âm XS";
     self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 88;
-    self.tableView.separatorInset = UIEdgeInsetsMake(0, 82, 0, 0);
+    self.tableView.estimatedRowHeight = 62;
+    self.tableView.separatorInset = UIEdgeInsetsMake(0, 70, 0, 0);
+    self.tableView.sectionHeaderTopPadding = 2;
     self.tableView.allowsMultipleSelectionDuringEditing = YES;
-    [self.tableView registerClass:CRXSRecordCell.class forCellReuseIdentifier:@"r"];
+    // reuse id kèm cỡ chữ: đổi cỡ chữ là tạo cell mới đúng kích thước
 
     self.navigationItem.leftBarButtonItem = self.editButtonItem;
     [self restoreRightItems];
@@ -222,6 +339,9 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
 
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), (__bridge void *)self,
                                     CRXSUpdatedCB, CFSTR(CRXS_N_UPDATED), NULL,
+                                    CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), (__bridge void *)self,
+                                    CRXSUpdatedCB, CFSTR(CRXS_N_PREFS), NULL,
                                     CFNotificationSuspensionBehaviorDeliverImmediately);
     [self reload];
 }
@@ -286,30 +406,40 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
 #pragma mark - Thanh mục: Tất cả | Điện thoại | Zalo | Messenger | … | ★ | +
 
 - (void)buildHeader {
-    UIView *h = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 92)];
-    self.chipScroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 6, h.bounds.size.width, 40)];
-    self.chipScroll.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    self.chipScroll.showsHorizontalScrollIndicator = NO;
-    self.chipStack = [UIStackView new];
-    self.chipStack.spacing = 8;
-    self.chipStack.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.chipScroll addSubview:self.chipStack];
-    UILayoutGuide *cg = self.chipScroll.contentLayoutGuide;
-    [NSLayoutConstraint activateConstraints:@[
-        [self.chipStack.leadingAnchor constraintEqualToAnchor:cg.leadingAnchor constant:16],
-        [self.chipStack.trailingAnchor constraintEqualToAnchor:cg.trailingAnchor constant:-16],
-        [self.chipStack.topAnchor constraintEqualToAnchor:cg.topAnchor constant:2],
-        [self.chipStack.bottomAnchor constraintEqualToAnchor:cg.bottomAnchor constant:-2],
-        [self.chipStack.heightAnchor constraintEqualToConstant:34]]];
-
-    self.headerLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 52, h.bounds.size.width, 36)];
-    self.headerLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    self.headerView = [UIView new];
+    self.chipFlow = [CRXSFlowView new];
+    self.chipFlow.spacing = 6;
+    self.chipFlow.lineSpacing = 6;
+    self.headerLabel = [UILabel new];
     self.headerLabel.textAlignment = NSTextAlignmentCenter;
     self.headerLabel.textColor = UIColor.secondaryLabelColor;
-    self.headerLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
-    [h addSubview:self.chipScroll];
-    [h addSubview:self.headerLabel];
-    self.tableView.tableHeaderView = h;
+    [self.headerView addSubview:self.chipFlow];
+    [self.headerView addSubview:self.headerLabel];
+    self.tableView.tableHeaderView = self.headerView;
+}
+
+// Tính lại chiều cao header khi số mục / độ rộng thay đổi
+- (void)layoutHeader {
+    CGFloat W = self.tableView.bounds.size.width;
+    if (W <= 0) return;
+    double fs = CRXSFontScale();
+    self.headerLabel.font = [UIFont systemFontOfSize:13 * fs weight:UIFontWeightMedium];
+    CGFloat inner = W - 24;
+    CGFloat fh = [self.chipFlow heightForWidth:inner];
+    self.chipFlow.frame = CGRectMake(12, 6, inner, fh);
+    [self.chipFlow setNeedsLayout];
+    CGFloat lh = ceil(self.headerLabel.font.lineHeight) + 4;
+    self.headerLabel.frame = CGRectMake(0, 6 + fh + 4, W, lh);
+    CGFloat H = 6 + fh + 4 + lh + 2;
+    if (fabs(self.headerView.frame.size.height - H) > 0.5 || fabs(self.headerView.frame.size.width - W) > 0.5) {
+        self.headerView.frame = CGRectMake(0, 0, W, H);
+        self.tableView.tableHeaderView = self.headerView;
+    }
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [self layoutHeader];
 }
 
 - (UIButton *)chip:(NSString *)title key:(NSString *)key icon:(UIImage *)icon {
@@ -318,11 +448,13 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
     cfg.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
     cfg.title = title;
     cfg.image = icon;
-    cfg.imagePadding = 6;
-    cfg.contentInsets = NSDirectionalEdgeInsetsMake(6, 12, 6, 12);
+    double fs = CRXSFontScale();
+    cfg.imagePadding = 5;
+    cfg.contentInsets = NSDirectionalEdgeInsetsMake(5 * fs, 10 * fs, 5 * fs, 10 * fs);
+    cfg.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:12 * fs weight:UIImageSymbolWeightSemibold];
     cfg.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *a) {
         NSMutableDictionary *m = [a mutableCopy];
-        m[NSFontAttributeName] = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+        m[NSFontAttributeName] = [UIFont systemFontOfSize:13.5 * fs weight:UIFontWeightSemibold];
         return m;
     };
     UIButton *b = [UIButton buttonWithConfiguration:cfg primaryAction:nil];
@@ -337,15 +469,17 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
 
 static UIImage *CRXSChipIcon(UIImage *img) {
     if (!img) return nil;
-    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(20, 20)];
-    return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 20, 20) cornerRadius:5] addClip];
-        [img drawInRect:CGRectMake(0, 0, 20, 20)];
+    CGFloat d = round(18 * CRXSFontScale());
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(d, d)];
+    UIImage *out = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, d, d) cornerRadius:d * 0.23] addClip];
+        [img drawInRect:CGRectMake(0, 0, d, d)];
     }];
+    return [out imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal]; // giữ màu icon thật
 }
 
 - (void)rebuildChips {
-    for (UIView *v in self.chipStack.arrangedSubviews) { [self.chipStack removeArrangedSubview:v]; [v removeFromSuperview]; }
+    [self.chipFlow.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
     NSMutableDictionary<NSString *, NSNumber *> *counts = [NSMutableDictionary dictionary];
     NSUInteger stars = 0;
     for (NSDictionary *r in self.all) {
@@ -362,19 +496,20 @@ static UIImage *CRXSChipIcon(UIImage *img) {
         cfg.baseForegroundColor = UIColor.whiteColor;
         cfg.background.backgroundColor = UIColor.systemOrangeColor;
         d.configuration = cfg;
-        [self.chipStack addArrangedSubview:d];
+        [self.chipFlow addSubview:d];
     }
-    [self.chipStack addArrangedSubview:[self chip:[NSString stringWithFormat:@"Tất cả %lu", (unsigned long)self.all.count]
+    [self.chipFlow addSubview:[self chip:[NSString stringWithFormat:@"Tất cả %lu", (unsigned long)self.all.count]
                                               key:@"all" icon:CRXSChipIcon(CRXSAppIcon(NSBundle.mainBundle.bundleIdentifier))]];
     for (NSDictionary *src in self.sources) {
         NSString *sid = src[sID];
         UIImage *icon = CRXSChipIcon(CRXSAppIcon(sid)) ?: [UIImage systemImageNamed:@"phone.fill"];
         NSString *t = [NSString stringWithFormat:@"%@%@ %ld", [src[sOn] boolValue] ? @"" : @"⏸ ",
                        src[sName], (long)counts[sid].integerValue];
-        [self.chipStack addArrangedSubview:[self chip:t key:sid icon:icon]];
+        [self.chipFlow addSubview:[self chip:t key:sid icon:icon]];
     }
-    [self.chipStack addArrangedSubview:[self chip:[NSString stringWithFormat:@"★ %lu", (unsigned long)stars] key:@"star" icon:nil]];
-    [self.chipStack addArrangedSubview:[self chip:nil key:@"+" icon:[UIImage systemImageNamed:@"plus"]]];
+    [self.chipFlow addSubview:[self chip:[NSString stringWithFormat:@"★ %lu", (unsigned long)stars] key:@"star" icon:nil]];
+    [self.chipFlow addSubview:[self chip:nil key:@"+" icon:[UIImage systemImageNamed:@"plus"]]];
+    [self layoutHeader];
 }
 
 - (void)chipTapped:(UIButton *)b {
@@ -524,7 +659,9 @@ static UIImage *CRXSChipIcon(UIImage *img) {
 - (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s { return self.sectionTitles[s]; }
 
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
-    CRXSRecordCell *c = [tv dequeueReusableCellWithIdentifier:@"r" forIndexPath:ip];
+    NSString *rid = [NSString stringWithFormat:@"r%.2f", CRXSFontScale()];
+    CRXSRecordCell *c = [tv dequeueReusableCellWithIdentifier:rid] ?:
+                        [[CRXSRecordCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:rid];
     NSDictionary *r = self.sections[ip.section][ip.row];
     [c configure:r sources:self.sources];
     [c setPlaying:[r[rID] isEqual:self.playingID] && self.player.playing];
@@ -605,11 +742,8 @@ static UIImage *CRXSChipIcon(UIImage *img) {
     NSDictionary *r = self.sections[ip.section][ip.row];
     UIContextualAction *share = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Chia sẻ"
         handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
-            NSURL *u = [NSURL fileURLWithPath:[CRXS_REC_DIR stringByAppendingPathComponent:r[rFile]]];
-            UIActivityViewController *av = [[UIActivityViewController alloc] initWithActivityItems:@[u] applicationActivities:nil];
-            av.popoverPresentationController.sourceView = v;
-            [self presentViewController:av animated:YES completion:nil];
             done(YES);
+            dispatch_async(dispatch_get_main_queue(), ^{ CRXSShareRecord(self, r, [tv cellForRowAtIndexPath:ip] ?: self.view, nil); });
         }];
     share.backgroundColor = UIColor.systemBlueColor;
     NSMutableArray *acts = [NSMutableArray arrayWithObject:share];

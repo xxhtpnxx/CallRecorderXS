@@ -35,6 +35,7 @@
 #define kSmartFilter      @"smartFilter"      // lọc luồng im lặng/ngắn khi trộn
 #define kDaemonHooks      @"daemonHooks"      // bitmask: 1 AudioUnit IO, 2 AudioUnitProcess, 4 AudioConverter
 #define kSources         @"sources"          // [{id, name, on}] — mục nguồn, có thể thêm app
+#define kFontSize        @"fontSize"         // 0 nhỏ, 1 vừa, 2 lớn, 3 rất lớn
 #define kVoiceBoost       @"voiceBoost"       // tăng âm lượng bản ghi (chuẩn hoá)
 
 NSDictionary *CRXSPrefs(void);
@@ -46,6 +47,8 @@ NSMutableArray<NSMutableDictionary *> *CRXSLoadIndex(void);
 void CRXSSaveIndex(NSArray *items);
 
 NSString *CRXSDigits(NSString *s);
+BOOL CRXSLooksLikePhone(NSString *s);   // chỉ gồm số và + - ( ) khoảng trắng
+double CRXSFontScale(void);
 BOOL CRXSNumberMatchesList(NSString *number, NSString *list);
 // ---- Nguồn ghi (Điện thoại, Zalo, … + app người dùng thêm) ----
 #define sID   @"id"     // "telephony" hoặc bundleID
