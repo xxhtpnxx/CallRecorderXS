@@ -37,6 +37,7 @@
 #define kSources         @"sources"          // [{id, name, on}] — mục nguồn, có thể thêm app
 #define kFontSize        @"fontSize"         // 0 nhỏ, 1 vừa, 2 lớn, 3 rất lớn
 #define kRecBadge        @"recBadge"         // chấm REC đỏ khi đang ghi
+#define kRecBadgeStyle   @"recBadgeStyle"    // 0 gắn vào Dynamic Island, 1 dưới đảo (có đồng hồ)
 #define kTGEnabled       @"tg.enabled"
 #define kTGToken         @"tg.token"
 #define kTGChat          @"tg.chat"

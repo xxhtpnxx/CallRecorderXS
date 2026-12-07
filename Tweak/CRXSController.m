@@ -49,6 +49,7 @@
 @property (nonatomic, strong) UIView *recDot;
 @property (nonatomic, strong) NSTimer *recTimer;
 @property (nonatomic) double recStartMs;
+@property (nonatomic) BOOL recIslandMode;
 @end
 
 @implementation CRXSController
@@ -106,30 +107,51 @@
     w.rootViewController = vc;
 
     UIView *pill = [UIView new];
-    pill.backgroundColor = [UIColor colorWithWhite:0 alpha:0.72];
-    pill.layer.cornerRadius = 12;
-    pill.layer.borderWidth = 1;
-    pill.layer.borderColor = [UIColor colorWithRed:1 green:0.25 blue:0.25 alpha:0.9].CGColor;
     UIView *dot = [UIView new];
     dot.backgroundColor = UIColor.systemRedColor;
-    dot.layer.cornerRadius = 4.5;
     UILabel *l = [UILabel new];
-    l.font = [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightBold];
     l.textColor = UIColor.whiteColor;
-    l.text = @"REC 00:00";
-    for (UIView *v in @[dot, l]) { v.translatesAutoresizingMaskIntoConstraints = NO; [pill addSubview:v]; }
-    pill.translatesAutoresizingMaskIntoConstraints = NO;
+    [pill addSubview:dot];
+    [pill addSubview:l];
     [vc.view addSubview:pill];
-    [NSLayoutConstraint activateConstraints:@[
-        [pill.centerXAnchor constraintEqualToAnchor:vc.view.centerXAnchor],
-        [pill.topAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.topAnchor constant:4],
-        [pill.heightAnchor constraintEqualToConstant:24],
-        [dot.leadingAnchor constraintEqualToAnchor:pill.leadingAnchor constant:9],
-        [dot.centerYAnchor constraintEqualToAnchor:pill.centerYAnchor],
-        [dot.widthAnchor constraintEqualToConstant:9], [dot.heightAnchor constraintEqualToConstant:9],
-        [l.leadingAnchor constraintEqualToAnchor:dot.trailingAnchor constant:6],
-        [l.trailingAnchor constraintEqualToAnchor:pill.trailingAnchor constant:-10],
-        [l.centerYAnchor constraintEqualToAnchor:pill.centerYAnchor]]];
+
+    CGFloat W = UIScreen.mainScreen.bounds.size.width;
+    CGFloat safeTop = w.safeAreaInsets.top;
+    if (safeTop <= 0) safeTop = UIApplication.sharedApplication.windows.firstObject.safeAreaInsets.top;
+    BOOL hasIsland = safeTop >= 51;            // iPhone 14 Pro / Pro Max trở lên
+    self.recIslandMode = hasIsland && CRXSPrefInt(CRXSPrefs(), kRecBadgeStyle, 0) == 0;
+
+    if (self.recIslandMode) {
+        // Khối đen nối liền cạnh phải Dynamic Island (đảo rộng 126pt, cao 37.33pt, cách đỉnh 11.33pt)
+        const CGFloat islandW = 126, islandH = 37.33, islandY = 11.33;
+        CGFloat islandRight = W / 2 + islandW / 2;
+        CGFloat ext = 50;                                       // phần nhô ra ngoài đảo
+        pill.frame = CGRectMake(islandRight - 30, islandY, 30 + ext, islandH);
+        pill.backgroundColor = UIColor.blackColor;              // trùng màu đảo -> nhìn liền một khối
+        pill.layer.cornerRadius = islandH / 2;
+        dot.layer.cornerRadius = 4;
+        l.font = [UIFont systemFontOfSize:11 weight:UIFontWeightHeavy];
+        l.text = @"REC";
+        [l sizeToFit];
+        // toạ độ của dot/l tính trong pill
+        CGFloat x0 = islandRight - pill.frame.origin.x + 5;
+        dot.frame = CGRectMake(x0, (islandH - 8) / 2, 8, 8);
+        l.frame = CGRectMake(x0 + 11, (islandH - l.bounds.size.height) / 2, l.bounds.size.width, l.bounds.size.height);
+    } else {
+        // Kiểu cũ: viên thuốc nhỏ dưới đảo / thanh trạng thái, có đồng hồ
+        pill.backgroundColor = [UIColor colorWithWhite:0 alpha:0.72];
+        pill.layer.cornerRadius = 12;
+        pill.layer.borderWidth = 1;
+        pill.layer.borderColor = [UIColor colorWithRed:1 green:0.25 blue:0.25 alpha:0.9].CGColor;
+        l.font = [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightBold];
+        l.text = @"REC 00:00";
+        [l sizeToFit];
+        CGFloat pw = 9 + 9 + 6 + l.bounds.size.width + 14;
+        pill.frame = CGRectMake((W - pw) / 2, (hasIsland ? 52 : MAX(safeTop, 20)) + 4, pw, 24);
+        dot.frame = CGRectMake(9, 7.5, 9, 9);
+        dot.layer.cornerRadius = 4.5;
+        l.frame = CGRectMake(24, (24 - l.bounds.size.height) / 2, l.bounds.size.width + 6, l.bounds.size.height);
+    }
     w.hidden = NO;
     self.recWindow = w; self.recLabel = l; self.recDot = dot;
 
@@ -137,8 +159,9 @@
     self.recTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) {
         double sec = ([NSDate date].timeIntervalSince1970 * 1000 - ws.recStartMs) / 1000.0;
         int s = MAX(0, (int)sec);
-        ws.recLabel.text = s >= 3600 ? [NSString stringWithFormat:@"REC %d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60]
-                                     : [NSString stringWithFormat:@"REC %02d:%02d", s / 60, s % 60];
+        if (!ws.recIslandMode)
+            ws.recLabel.text = s >= 3600 ? [NSString stringWithFormat:@"REC %d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60]
+                                         : [NSString stringWithFormat:@"REC %02d:%02d", s / 60, s % 60];
         ws.recDot.alpha = ws.recDot.alpha > 0.5 ? 0.25 : 1.0;   // nhấp nháy
     }];
 }

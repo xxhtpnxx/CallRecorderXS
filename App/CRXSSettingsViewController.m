@@ -39,7 +39,8 @@
             @{@"t": @"seg", @"k": kMode, @"l": @"Ghi", @"o": @[@"Tất cả", @"Số lạ", @"Danh bạ"]}]},
         @{@"h": @"Giao diện", @"f": @"Cỡ chữ áp dụng cho danh sách bản ghi và các mục.", @"rows": @[
             @{@"t": @"seg", @"k": kFontSize, @"l": @"Cỡ chữ", @"d": @1, @"o": @[@"Nhỏ", @"Vừa", @"Lớn", @"Rất lớn"]},
-            SW(kRecBadge, @"Hiện chấm REC đỏ khi đang ghi", YES)]},
+            SW(kRecBadge, @"Hiện chấm REC đỏ khi đang ghi", YES),
+            @{@"t": @"seg", @"k": kRecBadgeStyle, @"l": @"Vị trí REC", @"d": @0, @"o": @[@"Dynamic Island", @"Dưới đảo"]}]},
         @{@"h": @"Sao lưu",
           @"f": @"Telegram: mở @BotFather → /newbot → chép token vào đây. Mở bot vừa tạo, bấm Start, rồi bấm \"Tự lấy Chat ID\". Mỗi bản ghi mới sẽ được gửi vào bot kèm tên, số, thời gian.\niCloud Drive: chép vào thư mục GhiAmXS (đang thử nghiệm, tuỳ máy có đồng bộ hay không).\nGoogle Drive cần đăng nhập OAuth nên chưa hỗ trợ.",
           @"rows": @[
