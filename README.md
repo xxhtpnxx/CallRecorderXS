@@ -49,7 +49,17 @@ CallRecorderXS/
   ghi chú cho từng bản ghi; khoá app bằng Face ID
 - Chế độ Debug: giữ file thô + log để dò lỗi
 
-## Build
+## Tải bản build sẵn (GitHub Actions)
+
+Mỗi lần đẩy code lên `main`, GitHub tự build:
+1. Vào tab **Actions** của repo → chọn lần chạy mới nhất có dấu ✓ xanh.
+2. Kéo xuống **Artifacts** → tải **CallRecorderXS-deb** (file zip chứa .deb).
+3. Giải nén, mở .deb bằng Sileo/Filza để cài.
+
+Tạo bản phát hành: đẩy tag, ví dụ `git tag v1.0.0 && git push origin v1.0.0` → file .deb
+nằm ở tab **Releases**. Có thể bấm **Run workflow** trong tab Actions để build tay.
+
+## Build trên máy
 
 Cần Theos + SDK iOS 16 (vd từ theos/sdks) trên macOS hoặc Linux:
 

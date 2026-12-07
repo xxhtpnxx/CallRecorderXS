@@ -1,0 +1,82 @@
+name: Build .deb
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    env:
+      THEOS: ${{ github.workspace }}/theos
+      WANT_SDK: "16.5"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          path: src
+
+      - name: Install build tools
+        run: |
+          brew install ldid make dpkg xz
+          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+
+      - name: Checkout Theos
+        uses: actions/checkout@v4
+        with:
+          repository: theos/theos
+          path: theos
+          submodules: recursive
+
+      - name: Cache iOS SDK
+        id: sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: theos/sdks
+          key: theos-sdk-${{ env.WANT_SDK }}-v1
+
+      - name: Download iOS SDK
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --filter=blob:none --no-checkout https://github.com/theos/sdks.git sdkrepo
+          cd sdkrepo
+          SDK="iPhoneOS${WANT_SDK}.sdk"
+          if ! git ls-tree -d --name-only HEAD | grep -qx "$SDK"; then
+            # Không có đúng bản 16.5 thì lấy bản 16.x mới nhất
+            SDK=$(git ls-tree -d --name-only HEAD | grep -E '^iPhoneOS16\.[0-9.]+\.sdk$' | sort -V | tail -1)
+          fi
+          echo "Dùng SDK: $SDK"
+          git sparse-checkout set "$SDK"
+          git checkout
+          mkdir -p "$THEOS/sdks"
+          mv "$SDK" "$THEOS/sdks/"
+
+      - name: Build package
+        working-directory: src
+        run: |
+          SDK=$(ls "$THEOS/sdks" | grep -E '^iPhoneOS[0-9.]+\.sdk$' | sort -V | tail -1)
+          V=${SDK#iPhoneOS}; V=${V%.sdk}
+          echo "SDK version $V"
+          make --version | head -1
+          make package FINALPACKAGE=1 TARGET="iphone:clang:${V}:15.0"
+          ls -la packages
+
+      - name: Upload .deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: CallRecorderXS-deb
+          path: src/packages/*.deb
+          if-no-files-found: error
+
+      - name: Publish release (tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: src/packages/*.deb
+          generate_release_notes: true
