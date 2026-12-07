@@ -13,7 +13,11 @@ permissions:
 jobs:
   build:
     runs-on: macos-latest
+    timeout-minutes: 25
     env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
       THEOS: ${{ github.workspace }}/theos
       WANT_SDK: "16.5"
     steps:
@@ -23,6 +27,7 @@ jobs:
           path: src
 
       - name: Install build tools
+        timeout-minutes: 10
         run: |
           brew install ldid make dpkg xz
           echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
