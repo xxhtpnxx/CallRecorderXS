@@ -12,7 +12,7 @@
 #include <unistd.h>
 
 #define kMaxSlots 32
-#define kMaxOpenFiles 6
+#define kMaxAuxFiles 8      // giới hạn chỉ cho luồng phụ (process/converter); mic/loa luôn được ghi
 #define kMaxConv  64
 
 enum { kSlotEmpty = 0, kSlotPending, kSlotReady, kSlotIgnored };
@@ -142,9 +142,10 @@ static void CRXSPrepareSlot(int idx, void *obj, CRXSKind kind, const AudioStream
             atomic_store(&s->state, kSlotIgnored);
             return;
         }
-        if (atomic_load(&gOpenFiles) >= kMaxOpenFiles) { atomic_store(&s->state, kSlotIgnored); return; }
+        BOOL aux = (kind == CRXSKindProcess || kind == CRXSKindConverter);
+        if (aux && atomic_load(&gOpenFiles) >= kMaxAuxFiles) { atomic_store(&s->state, kSlotIgnored); return; }
         s->file = CRXSOpenFile(idx, kind, &f);
-        if (s->file) atomic_fetch_add(&gOpenFiles, 1);
+        if (s->file && aux) atomic_fetch_add(&gOpenFiles, 1);
         atomic_store_explicit(&s->state, s->file ? kSlotReady : kSlotIgnored, memory_order_release);
     });
 }

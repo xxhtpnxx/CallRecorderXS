@@ -462,17 +462,23 @@ static id CRXSValue(id obj, NSString *key) {
     if (!CRXSPrefBool(CRXSPrefs(), kSmartFilter, YES)) return audible;
 
     // Luồng cuộc gọi kéo dài gần suốt cuộc gọi; âm báo, nhạc chuông thì ngắn
+    double minLen = callSec >= 6 ? callSec * 0.5 : 0;
     NSMutableArray *longEnough = [NSMutableArray array];
-    for (CRXSRaw *r in audible)
-        if (callSec < 20 || r.seconds >= callSec * 0.4) [longEnough addObject:r];
-    if (!longEnough.count) longEnough = audible;
+    for (CRXSRaw *r in audible) if (r.seconds >= minLen) [longEnough addObject:r];
+    if (!longEnough.count) {
+        // không luồng nào đủ dài: lấy các luồng dài nhất (sai số 30%)
+        double maxSec = 0;
+        for (CRXSRaw *r in audible) maxSec = MAX(maxSec, r.seconds);
+        for (CRXSRaw *r in audible) if (r.seconds >= maxSec * 0.7) [longEnough addObject:r];
+        CRXSLog(@"cảnh báo: không có luồng dài >= %.0fs (dài nhất %.1fs)", minLen, maxSec);
+    }
 
     // Ưu tiên mic/loa của AU vào-ra; sau đó AudioUnitProcess; cuối cùng AudioConverter
     NSArray *(^best)(NSArray *, NSArray *, NSUInteger) = ^NSArray *(NSArray *pool, NSArray *kinds, NSUInteger maxN) {
         NSMutableArray *pick = [NSMutableArray array];
         for (CRXSRaw *r in pool) if ([kinds containsObject:@(r.kind)]) [pick addObject:r];
         [pick sortUsingComparator:^NSComparisonResult(CRXSRaw *a, CRXSRaw *b) {
-            double wa = a.rms * a.seconds, wb = b.rms * b.seconds;
+            double wa = a.seconds * sqrt(a.rms), wb = b.seconds * sqrt(b.rms);
             return wa > wb ? NSOrderedAscending : (wa < wb ? NSOrderedDescending : NSOrderedSame);
         }];
         return pick.count > maxN ? [pick subarrayWithRange:NSMakeRange(0, maxN)] : pick;
@@ -745,6 +751,7 @@ static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
         disposeRaw(); return;
     }
     NSArray *sel = [self selectStreams:raw callSeconds:callSec];
+    for (CRXSRaw *r in sel) CRXSLog(@"  -> chọn k%d %.1fs rms=%.4f", r.kind, r.seconds, r.rms);
     if (!sel.count) {
         CRXSLog(@"không tìm thấy luồng âm thanh hợp lệ (%lu file thô)", (unsigned long)raw.count);
         disposeRaw(); return;
