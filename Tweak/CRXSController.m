@@ -652,9 +652,10 @@ static void CRXSNRFrame(CRXSNR *n) {
         n->psd[k] = n->frames ? 0.7f * n->psd[k] + 0.3f * P : P;
         if (n->frames < 8) n->noise[k] = n->frames ? fminf(n->noise[k], n->psd[k]) : n->psd[k];
         else if (n->psd[k] < n->noise[k]) n->noise[k] = n->psd[k];        // bám cực tiểu
-        else n->noise[k] *= 1.0025f;                                         // nhích lên chậm (~1.7dB/s)
-        float gk = 1.0f - 1.6f * n->noise[k] / P;                           // trừ phổ, trừ dư 1.6 lần
-        gk = fmaxf(gk, 0.14f);                                              // tối đa -17dB, tránh "nước chảy"
+        else n->noise[k] *= 1.003f;                                          // nhích lên chậm (~1.6dB/s)
+        // bám cực tiểu đánh giá thấp ồn ~3 lần -> bù; trừ dư 1.5 lần (đã thử trên bản ghi thật)
+        float gk = 1.0f - 1.5f * 3.0f * n->noise[k] / P;
+        gk = fmaxf(gk, 0.10f);                                              // tối đa -20dB, tránh "nước chảy"
         gk = 0.55f * n->gprev[k] + 0.45f * gk;                              // làm mượt theo thời gian
         n->gprev[k] = gk;
         g[k] = gk;
