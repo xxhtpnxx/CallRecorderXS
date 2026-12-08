@@ -1,5 +1,6 @@
 #import "CRXSAppDelegate.h"
 #import "CRXSListViewController.h"
+#import "CRXSPlayerViewController.h"
 #import "CRXSShared.h"
 #import <LocalAuthentication/LocalAuthentication.h>
 #include <execinfo.h>
@@ -60,6 +61,23 @@ void CRXSAppBreadcrumb(NSString *msg) {   // dấu vết thao tác gần nhất 
     self.window.tintColor = UIColor.systemBlueColor;
     [self.window makeKeyAndVisible];
     return YES;
+}
+
+// crxs://record/<id> — mở thẳng bản ghi (từ Phone Magic)
+- (BOOL)application:(UIApplication *)app openURL:(NSURL *)url options:(NSDictionary *)opts {
+    if (![url.scheme isEqualToString:@"crxs"]) return NO;
+    NSString *rid = url.lastPathComponent;
+    for (NSDictionary *r in CRXSLoadIndex()) {
+        if (![r[rID] isEqual:rid]) continue;
+        UINavigationController *nav = (UINavigationController *)self.window.rootViewController;
+        [nav dismissViewControllerAnimated:NO completion:nil];
+        [nav popToRootViewControllerAnimated:NO];
+        CRXSPlayerViewController *p = [CRXSPlayerViewController new];
+        p.record = r;
+        [nav pushViewController:p animated:YES];
+        return YES;
+    }
+    return NO;
 }
 
 - (void)applicationDidEnterBackground:(UIApplication *)app {

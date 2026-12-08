@@ -18,6 +18,11 @@
 			<array><string>AppIcon60x60</string><string>AppIcon40x40</string><string>AppIcon29x29</string></array>
 		</dict>
 	</dict>
+	<key>CFBundleURLTypes</key>
+	<array><dict>
+		<key>CFBundleURLName</key><string>com.htpn.crxs.app</string>
+		<key>CFBundleURLSchemes</key><array><string>crxs</string></array>
+	</dict></array>
 	<key>LSRequiresIPhoneOS</key><true/>
 	<key>MinimumOSVersion</key><string>15.0</string>
 	<key>UIDeviceFamily</key><array><integer>1</integer></array>
