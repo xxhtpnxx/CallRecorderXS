@@ -34,6 +34,7 @@
 @property (nonatomic, copy) NSString *path;
 @property (nonatomic) int kind;
 @property (nonatomic) double tagMs, seconds, rms;
+@property (nonatomic, strong) NSData *env;   // độ to (dB) mỗi 50ms — để nhận ra luồng trùng giọng
 @end
 @implementation CRXSRaw @end
 
@@ -471,14 +472,25 @@ static id CRXSValue(id obj, NSString *key) {
     const UInt32 N = kChunk;
     float buf[kChunk];
     double sum = 0; UInt64 total = 0;
+    NSMutableData *env = [NSMutableData data];
+    double fs = 0; int fn = 0;                       // khung 50ms = 400 mẫu ở 8kHz
     while (1) {
         AudioBufferList abl = { 1, { { 1, (UInt32)(N * sizeof(float)), buf } } };
         UInt32 frames = N;
         if (ExtAudioFileRead(f, &frames, &abl) != noErr || frames == 0) break;
-        for (UInt32 i = 0; i < frames; i++) sum += buf[i] * buf[i];
+        for (UInt32 i = 0; i < frames; i++) {
+            double v = buf[i] * buf[i];
+            sum += v; fs += v;
+            if (++fn == 400) {
+                float db = (float)(10 * log10(fs / 400 + 1e-10));
+                [env appendBytes:&db length:sizeof(db)];
+                fs = 0; fn = 0;
+            }
+        }
         total += frames;
     }
     ExtAudioFileDispose(f);
+    r.env = env;
     r.seconds = total / 8000.0;
     r.rms = total ? sqrt(sum / total) : 0;
 }
@@ -496,6 +508,29 @@ static id CRXSValue(id obj, NSString *key) {
 }
 
 #pragma mark - Chọn luồng thông minh
+
+// Pearson trên dB của khung có tiếng; > 0.6 nghĩa là cùng một giọng (bản sao / tiếng vọng)
+static double CRXSEnvCorr(CRXSRaw *a, CRXSRaw *b) {
+    const float *ea = a.env.bytes, *eb = b.env.bytes;
+    long na = (long)(a.env.length / sizeof(float)), nb = (long)(b.env.length / sizeof(float));
+    long shift = lround((b.tagMs - a.tagMs) / 50.0);   // b bắt đầu muộn hơn a bao nhiêu khung
+    double best = -1;
+    for (long d = shift - 4; d <= shift + 4; d++) {       // dò lệch ±200ms
+        double sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0; long n = 0;
+        for (long i = 0; i < na; i++) {
+            long j = i - d;
+            if (j < 0 || j >= nb) continue;
+            if (ea[i] < -60 && eb[j] < -60) continue;      // bỏ đoạn cả hai đều im
+            sa += ea[i]; sb += eb[j]; saa += ea[i] * ea[i]; sbb += eb[j] * eb[j]; sab += ea[i] * eb[j]; n++;
+        }
+        if (n < 20) continue;
+        double cov = sab / n - (sa / n) * (sb / n);
+        double va = saa / n - (sa / n) * (sa / n), vb = sbb / n - (sb / n) * (sb / n);
+        if (va <= 0 || vb <= 0) continue;
+        best = fmax(best, cov / sqrt(va * vb));
+    }
+    return best;
+}
 
 - (NSArray<CRXSRaw *> *)selectStreams:(NSArray<CRXSRaw *> *)all callSeconds:(double)callSec {
     const double kSilence = 0.0018; // ≈ -55 dBFS
@@ -516,39 +551,24 @@ static id CRXSValue(id obj, NSString *key) {
         CRXSLog(@"cảnh báo: không có luồng dài >= %.0fs (dài nhất %.1fs)", minLen, maxSec);
     }
 
-    // Ưu tiên mic/loa của AU vào-ra; sau đó AudioUnitProcess; cuối cùng AudioConverter
-    NSArray *(^best)(NSArray *, NSArray *, NSUInteger) = ^NSArray *(NSArray *pool, NSArray *kinds, NSUInteger maxN) {
-        NSMutableArray *pick = [NSMutableArray array];
-        for (CRXSRaw *r in pool) if ([kinds containsObject:@(r.kind)]) [pick addObject:r];
-        [pick sortUsingComparator:^NSComparisonResult(CRXSRaw *a, CRXSRaw *b) {
-            double wa = a.seconds * sqrt(a.rms), wb = b.seconds * sqrt(b.rms);
-            return wa > wb ? NSOrderedAscending : (wa < wb ? NSOrderedDescending : NSOrderedSame);
-        }];
-        return pick.count > maxN ? [pick subarrayWithRange:NSMakeRange(0, maxN)] : pick;
-    };
-    NSArray *mic = best(longEnough, @[@0], 1);
-    NSArray *spk = best(longEnough, @[@1], 1);
-    if (mic.count || spk.count) {
-        NSMutableArray *keep = [NSMutableArray arrayWithArray:mic];
-        [keep addObjectsFromArray:spk];
-        // Thiếu tiếng bên kia (cuộc gọi SIM hay gặp): lấy luồng mạnh nhất ở nhóm xử lý/converter
-        if (!spk.count) {
-            NSArray *alt = best(longEnough, @[@3], 1);
-            if (!alt.count) alt = best(longEnough, @[@2], 1);
-            [keep addObjectsFromArray:alt];
+    // Xếp hạng: dài + to; ưu tiên nhẹ luồng mic/loa của AU vào-ra
+    NSArray *ranked = [longEnough sortedArrayUsingComparator:^NSComparisonResult(CRXSRaw *x, CRXSRaw *y) {
+        double wx = x.seconds * sqrt(x.rms) * (x.kind <= 1 ? 1.3 : 1.0);
+        double wy = y.seconds * sqrt(y.rms) * (y.kind <= 1 ? 1.3 : 1.0);
+        return wx > wy ? NSOrderedAscending : (wx < wy ? NSOrderedDescending : NSOrderedSame);
+    }];
+    // Lấy tối đa 3 luồng KHÁC GIỌNG nhau: luồng trùng giọng (bản sao, tiếng vọng) bị bỏ
+    NSMutableArray *keep = [NSMutableArray array];
+    for (CRXSRaw *r in ranked) {
+        BOOL dup = NO;
+        for (CRXSRaw *k in keep) {
+            double c = CRXSEnvCorr(k, r);
+            if (c > 0.6) { dup = YES; CRXSLog(@"  bỏ k%d (trùng giọng k%d, r=%.2f)", r.kind, k.kind, c); break; }
         }
-        // Thiếu mic: tương tự
-        if (!mic.count) {
-            NSArray *alt = best(longEnough, @[@3], 1);
-            if (!alt.count) alt = best(longEnough, @[@2], 1);
-            for (CRXSRaw *r in alt) if (![keep containsObject:r]) [keep addObject:r];
-        }
-        return keep;
+        if (!dup) [keep addObject:r];
+        if (keep.count == 3) break;
     }
-    NSArray *proc = best(longEnough, @[@3], 2);
-    if (proc.count) return proc;
-    NSArray *conv = best(longEnough, @[@2], 2);
-    if (conv.count) return conv;
+    if (keep.count) return keep;
     return longEnough;
 }
 
@@ -630,7 +650,7 @@ static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
     AudioStreamBasicDescription cf = [self floatMono:rate];
     // Mức mục tiêu ~ -20 dBFS; giới hạn khuếch đại theo mức người dùng chọn
     const double target = 0.10;
-    const double maxGain = boost == 2 ? 4.0 : (boost == 1 ? 2.0 : 1.0);
+    const double maxGain = boost == 2 ? 10.0 : (boost == 1 ? 5.0 : 1.0);
     for (NSUInteger i = 0; i < n; i++) {
         CRXSRaw *r = streams[i];
         if (ExtAudioFileOpenURL((__bridge CFURLRef)[NSURL fileURLWithPath:r.path], &st[i].f) != noErr) { st[i].f = NULL; continue; }
@@ -696,7 +716,7 @@ static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
     const double envA = 1 - exp(-1.0 / (0.005 * rate)), envR = 1 - exp(-1.0 / (0.150 * rate));
     const double gateSmooth = 1 - exp(-1.0 / (0.030 * rate));
     const double limRel = 1 - exp(-1.0 / (0.120 * rate));
-    const double gateThr = 0.004;   // ~ -48 dBFS: dưới mức này coi là im lặng/ồn nền
+    const double gateThr = 0.0025;  // ~ -52 dBFS (sau khuếch đại): dưới mức này coi là ồn nền
     const float ceiling = 0.92f;
     double limEnv = 1.0;
 
@@ -717,6 +737,7 @@ static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
                 for (UInt32 k = 0; k < got; k++) {
                     float x = tmp[k];
                     if (st[i].useLP) x = CRXSBiquadRun(&st[i].lp2, CRXSBiquadRun(&st[i].lp1, x));
+                    x *= st[i].gain;            // khuếch đại trước để giọng nhỏ không bị coi là ồn
                     if (denoise) {
                         x = CRXSBiquadRun(&st[i].hp, x);
                         double a = fabs(x);
@@ -726,7 +747,6 @@ static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
                         st[i].gateGain += (g - st[i].gateGain) * gateSmooth;
                         x *= st[i].gateGain;
                     }
-                    x *= st[i].gain;
                     UInt32 idx = off + k;
                     if (nCh == 2) mix[idx * 2 + st[i].ch] += x;
                     else mix[idx] += x;
