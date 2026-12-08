@@ -273,15 +273,12 @@
 - (NSArray<UIBarButtonItem *> *)logButtonsFor:(UITextView *)tv name:(NSString *)name clear:(SEL)clearSel {
     __weak typeof(self) ws = self;
     __weak UITextView *wtv = tv;
-    UIBarButtonItem *share = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"square.and.arrow.up"]
-        primaryAction:[UIAction actionWithHandler:^(UIAction *a) { [ws shareText:wtv.text name:name]; }]];
-    UIBarButtonItem *copy = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"doc.on.doc"]
-        primaryAction:[UIAction actionWithHandler:^(UIAction *a) {
+    UIBarButtonItem *share = [[UIBarButtonItem alloc] initWithPrimaryAction:[UIAction actionWithTitle:@"" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(UIAction *a) { [ws shareText:wtv.text name:name]; }]];
+    UIBarButtonItem *copy = [[UIBarButtonItem alloc] initWithPrimaryAction:[UIAction actionWithTitle:@"" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(UIAction *a) {
             UIPasteboard.generalPasteboard.string = wtv.text;
             [ws alert:@"Đã sao chép" msg:nil];
         }]];
-    UIBarButtonItem *clear = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"trash"]
-        primaryAction:[UIAction actionWithHandler:^(UIAction *a) {
+    UIBarButtonItem *clear = [[UIBarButtonItem alloc] initWithPrimaryAction:[UIAction actionWithTitle:@"" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(UIAction *a) {
             ((void (*)(id, SEL))[ws methodForSelector:clearSel])(ws, clearSel);
         }]];
     clear.tintColor = UIColor.systemRedColor;
