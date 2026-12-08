@@ -10,6 +10,7 @@
 #import <Contacts/Contacts.h>
 #include <math.h>
 #include <float.h>
+#import <Accelerate/Accelerate.h>
 #define kChunk 4096
 
 #define kTelephonyBundle @"com.apple.coretelephony"
@@ -35,6 +36,7 @@
 @property (nonatomic) int kind;
 @property (nonatomic) double tagMs, seconds, rms;
 @property (nonatomic, strong) NSData *env;   // độ to (dB) mỗi 50ms — để nhận ra luồng trùng giọng
+@property (nonatomic) double speechRms;      // độ to trung bình chỉ tính lúc đang nói
 @end
 @implementation CRXSRaw @end
 
@@ -493,6 +495,12 @@ static id CRXSValue(id obj, NSString *key) {
     r.env = env;
     r.seconds = total / 8000.0;
     r.rms = total ? sqrt(sum / total) : 0;
+    // Độ to lúc đang nói: các khung trong khoảng 35dB dưới khung to nhất và > -55dB
+    const float *e = env.bytes; long ne = (long)(env.length / sizeof(float));
+    float mx = -200; for (long i = 0; i < ne; i++) mx = fmaxf(mx, e[i]);
+    double ps = 0; long pn = 0;
+    for (long i = 0; i < ne; i++) if (e[i] > -55 && e[i] > mx - 35) { ps += pow(10, e[i] / 10); pn++; }
+    r.speechRms = pn ? sqrt(ps / pn) : r.rms;
 }
 
 - (AudioStreamBasicDescription)floatMono:(double)rate {
@@ -563,10 +571,10 @@ static double CRXSEnvCorr(CRXSRaw *a, CRXSRaw *b) {
         BOOL dup = NO;
         for (CRXSRaw *k in keep) {
             double c = CRXSEnvCorr(k, r);
-            if (c > 0.6) { dup = YES; CRXSLog(@"  bỏ k%d (trùng giọng k%d, r=%.2f)", r.kind, k.kind, c); break; }
+            if (c > 0.4) { dup = YES; CRXSLog(@"  bỏ k%d (trùng giọng k%d, r=%.2f)", r.kind, k.kind, c); break; }
         }
         if (!dup) [keep addObject:r];
-        if (keep.count == 3) break;
+        if (keep.count == 2) break;   // cuộc gọi chỉ có 2 người: thêm luồng nữa dễ gây tiếng rè/vọng
     }
     if (keep.count) return keep;
     return longEnough;
@@ -601,6 +609,94 @@ static inline float CRXSBiquadRun(CRXSBiquad *q, float x) {
     return (float)y;
 }
 
+// ---- Lọc ồn theo dải tần: học phổ ồn nền (bám cực tiểu), trừ đi liên tục kể cả khi đang nói ----
+#define NR_N 512
+#define NR_H 256
+typedef struct {
+    FFTSetup setup;
+    float win[NR_N], inbuf[NR_N], acc[NR_N], frame[NR_N], re[NR_N / 2], im[NR_N / 2];
+    float psd[NR_N / 2 + 1], noise[NR_N / 2 + 1], gprev[NR_N / 2 + 1];
+    int pos, frames;
+    float *fifo; int fifoN, fifoCap;
+} CRXSNR;
+
+static CRXSNR *CRXSNRCreate(void) {
+    CRXSNR *n = calloc(1, sizeof(CRXSNR));
+    n->setup = vDSP_create_fftsetup(9, FFT_RADIX2);   // 2^9 = 512
+    for (int i = 0; i < NR_N; i++) n->win[i] = sqrtf(0.5f * (1 - cosf(2 * (float)M_PI * i / NR_N)));
+    n->pos = NR_N - NR_H;
+    n->fifoCap = NR_H * 4 + kChunk * 2;
+    n->fifo = calloc(n->fifoCap, sizeof(float));
+    n->fifoN = NR_H;                                  // độ trễ cố định H mẫu (mọi luồng như nhau)
+    for (int k = 0; k <= NR_N / 2; k++) n->gprev[k] = 1;
+    return n;
+}
+
+static void CRXSNRFree(CRXSNR *n) {
+    if (!n) return;
+    vDSP_destroy_fftsetup(n->setup);
+    free(n->fifo);
+    free(n);
+}
+
+static void CRXSNRFrame(CRXSNR *n) {
+    for (int i = 0; i < NR_N; i++) n->frame[i] = n->inbuf[i] * n->win[i];
+    DSPSplitComplex sc = { n->re, n->im };
+    vDSP_ctoz((DSPComplex *)n->frame, 2, &sc, 1, NR_N / 2);
+    vDSP_fft_zrip(n->setup, &sc, 1, 9, FFT_FORWARD);
+    float g[NR_N / 2 + 1];
+    for (int k = 0; k <= NR_N / 2; k++) {
+        float r = k == 0 ? n->re[0] : (k == NR_N / 2 ? n->im[0] : n->re[k]);
+        float i = (k == 0 || k == NR_N / 2) ? 0 : n->im[k];
+        float P = r * r + i * i + 1e-12f;
+        n->psd[k] = n->frames ? 0.7f * n->psd[k] + 0.3f * P : P;
+        if (n->frames < 8) n->noise[k] = n->frames ? fminf(n->noise[k], n->psd[k]) : n->psd[k];
+        else if (n->psd[k] < n->noise[k]) n->noise[k] = n->psd[k];        // bám cực tiểu
+        else n->noise[k] *= 1.0025f;                                         // nhích lên chậm (~1.7dB/s)
+        float gk = 1.0f - 1.6f * n->noise[k] / P;                           // trừ phổ, trừ dư 1.6 lần
+        gk = fmaxf(gk, 0.14f);                                              // tối đa -17dB, tránh "nước chảy"
+        gk = 0.55f * n->gprev[k] + 0.45f * gk;                              // làm mượt theo thời gian
+        n->gprev[k] = gk;
+        g[k] = gk;
+    }
+    // làm mượt theo tần số (3 điểm)
+    float gs[NR_N / 2 + 1];
+    for (int k = 0; k <= NR_N / 2; k++) {
+        float a = g[k > 0 ? k - 1 : k], b = g[k], c = g[k < NR_N / 2 ? k + 1 : k];
+        gs[k] = 0.25f * a + 0.5f * b + 0.25f * c;
+    }
+    n->re[0] *= gs[0];
+    n->im[0] *= gs[NR_N / 2];
+    for (int k = 1; k < NR_N / 2; k++) { n->re[k] *= gs[k]; n->im[k] *= gs[k]; }
+    vDSP_fft_zrip(n->setup, &sc, 1, 9, FFT_INVERSE);
+    vDSP_ztoc(&sc, 1, (DSPComplex *)n->frame, 2, NR_N / 2);
+    const float scale = 1.0f / (2 * NR_N);
+    for (int i = 0; i < NR_N; i++) n->acc[i] += n->frame[i] * scale * n->win[i];
+    // xuất H mẫu đã hoàn chỉnh
+    if (n->fifoN + NR_H <= n->fifoCap) {
+        memcpy(n->fifo + n->fifoN, n->acc, NR_H * sizeof(float));
+        n->fifoN += NR_H;
+    }
+    memmove(n->acc, n->acc + NR_H, (NR_N - NR_H) * sizeof(float));
+    memset(n->acc + NR_N - NR_H, 0, NR_H * sizeof(float));
+    memmove(n->inbuf, n->inbuf + NR_H, (NR_N - NR_H) * sizeof(float));
+    n->pos = NR_N - NR_H;
+    n->frames++;
+}
+
+// Xử lý tại chỗ cnt mẫu (đầu ra trễ NR_H mẫu so với đầu vào)
+static void CRXSNRProcess(CRXSNR *n, float *x, UInt32 cnt) {
+    for (UInt32 i = 0; i < cnt; i++) {
+        n->inbuf[n->pos++] = x[i];
+        if (n->pos == NR_N) CRXSNRFrame(n);
+    }
+    UInt32 take = (UInt32)MIN((int)cnt, n->fifoN);
+    memcpy(x, n->fifo, take * sizeof(float));
+    if (take < cnt) memset(x + take, 0, (cnt - take) * sizeof(float));
+    memmove(n->fifo, n->fifo + take, (n->fifoN - take) * sizeof(float));
+    n->fifoN -= take;
+}
+
 // Trạng thái xử lý cho từng luồng
 typedef struct {
     ExtAudioFileRef f;
@@ -611,7 +707,8 @@ typedef struct {
     CRXSBiquad hp;
     CRXSBiquad lp1, lp2;  // low-pass bậc 4 cho giọng bên kia
     BOOL useLP;
-    double env, gateGain; // giảm ồn khi im lặng
+    double env, gateGain; // (cũ) giảm ồn khi im lặng
+    CRXSNR *nr;           // lọc ồn theo dải tần
 } CRXSStream;
 
 static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
@@ -633,13 +730,14 @@ static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
     BOOL denoise = CRXSPrefBool(p, kDenoise, YES);
     BOOL smooth = CRXSPrefBool(p, kSmoothRemote, YES);
 
-    const double rates[]   = { 16000, 24000, 44100, 44100 };
+    // Chuẩn 32kHz = đúng tần số gốc của VoLTE (không phải chuyển đổi); Cao/Gốc 48kHz
+    const double rates[]   = { 16000, 32000, 48000, 48000 };
     const UInt32 bitrates[] = { 32000, 64000, 128000, 0 };
     quality = MAX(0, MIN(3, quality));
     double rate = rates[quality];
     UInt32 nCh = stereo ? 2 : 1;
     // stereo cần nhiều bit hơn để giữ chất lượng mỗi kênh
-    UInt32 bitrate = stereo && quality < 3 ? (UInt32[]){48000, 96000, 160000}[quality] : bitrates[quality];
+    UInt32 bitrate = stereo && quality < 3 ? (UInt32[]){48000, 96000, 192000}[quality] : bitrates[quality];
 
     NSUInteger n = MIN(streams.count, (NSUInteger)8);
     CRXSStream st[8];
@@ -649,7 +747,7 @@ static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
 
     AudioStreamBasicDescription cf = [self floatMono:rate];
     // Mức mục tiêu ~ -20 dBFS; giới hạn khuếch đại theo mức người dùng chọn
-    const double target = 0.10;
+    const double target = 0.12;   // ~ -18 dBFS lúc đang nói
     const double maxGain = boost == 2 ? 10.0 : (boost == 1 ? 5.0 : 1.0);
     for (NSUInteger i = 0; i < n; i++) {
         CRXSRaw *r = streams[i];
@@ -659,14 +757,16 @@ static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
         st[i].alive = YES;
         st[i].pad = (UInt64)((r.tagMs - minTag) / 1000.0 * rate);
         st[i].ch = r.kind == 0 ? 0 : (r.kind == 1 ? 1 : (int)(i % 2));   // mic = mình (trái), loa = người kia (phải)
-        st[i].gain = (boost && r.rms > 0) ? fmin(maxGain, fmax(1.0, target / r.rms)) : 1.0;
+        double lvl = r.speechRms > 0 ? r.speechRms : r.rms;
+        st[i].gain = (boost && lvl > 0) ? fmin(maxGain, fmax(0.5, target / lvl)) : 1.0;   // cho phép hạ bớt giọng quá to
+        if (denoise) st[i].nr = CRXSNRCreate();
         st[i].hp = CRXSHighPass(90, rate);
         // Giọng bên kia (không phải mic): cắt nhiễu cao tần sinh ra khi nâng tần số mẫu từ tiếng điện thoại
         if (smooth && r.kind != 0) {
             AudioStreamBasicDescription src = {0}; UInt32 sz = sizeof(src);
             ExtAudioFileGetProperty(st[i].f, kExtAudioFileProperty_FileDataFormat, &sz, &src);
             double srcRate = src.mSampleRate > 0 ? src.mSampleRate : rate;
-            double fc = fmin(fmin(0.45 * srcRate, 7000.0), 0.45 * rate);
+            double fc = fmin(fmin(0.45 * srcRate, 12000.0), 0.45 * rate);   // giữ độ trong của VoLTE (tới 12kHz)
             if (fc > 1000) {
                 st[i].lp1 = CRXSLowPass(fc, rate);
                 st[i].lp2 = CRXSLowPass(fc, rate);
@@ -707,6 +807,8 @@ static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
             AudioConverterSetProperty(conv, kAudioConverterEncodeBitRate, sizeof(bitrate), &bitrate);
             UInt32 q = kAudioConverterQuality_Max;
             AudioConverterSetProperty(conv, kAudioConverterCodecQuality, sizeof(q), &q);
+            UInt32 mode = kAudioCodecBitRateControlMode_VariableConstrained;
+            AudioConverterSetProperty(conv, kAudioCodecPropertyBitRateControlMode, sizeof(mode), &mode);
             CFArrayRef cfg = NULL;
             ExtAudioFileSetProperty(out, kExtAudioFileProperty_ConverterConfig, sizeof(cfg), &cfg);
         }
@@ -719,6 +821,9 @@ static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
     const double gateThr = 0.0025;  // ~ -52 dBFS (sau khuếch đại): dưới mức này coi là ồn nền
     const float ceiling = 0.92f;
     double limEnv = 1.0;
+    double compEnv = 0;
+    const double compA = 1 - exp(-1.0 / (0.008 * rate)), compR = 1 - exp(-1.0 / (0.150 * rate));
+    const double compThr = 0.18;
 
     float tmp[kChunk], mix[kChunk * 2];
     while (1) {
@@ -735,27 +840,32 @@ static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
                 AudioBufferList abl = { 1, { { 1, (UInt32)(want * sizeof(float)), tmp } } };
                 if (ExtAudioFileRead(st[i].f, &got, &abl) != noErr || got == 0) { st[i].alive = NO; got = 0; }
                 for (UInt32 k = 0; k < got; k++) {
-                    float x = tmp[k];
+                    float x = tmp[k] * (float)st[i].gain;   // khuếch đại trước để giọng nhỏ không bị coi là ồn
                     if (st[i].useLP) x = CRXSBiquadRun(&st[i].lp2, CRXSBiquadRun(&st[i].lp1, x));
-                    x *= st[i].gain;            // khuếch đại trước để giọng nhỏ không bị coi là ồn
-                    if (denoise) {
-                        x = CRXSBiquadRun(&st[i].hp, x);
-                        double a = fabs(x);
-                        st[i].env += (a - st[i].env) * (a > st[i].env ? envA : envR);
-                        // giảm tối đa ~12dB khi chỉ còn ồn nền, mở lại êm khi có giọng
-                        double g = st[i].env >= gateThr ? 1.0 : fmax(0.25, st[i].env / gateThr);
-                        st[i].gateGain += (g - st[i].gateGain) * gateSmooth;
-                        x *= st[i].gateGain;
-                    }
+                    if (denoise) x = CRXSBiquadRun(&st[i].hp, x);
+                    tmp[k] = x;
+                }
+                if (st[i].nr && got) CRXSNRProcess(st[i].nr, tmp, got);
+                for (UInt32 k = 0; k < got; k++) {
                     UInt32 idx = off + k;
-                    if (nCh == 2) mix[idx * 2 + st[i].ch] += x;
-                    else mix[idx] += x;
+                    if (nCh == 2) mix[idx * 2 + st[i].ch] += tmp[k];
+                    else mix[idx] += tmp[k];
                 }
             }
             produced = MAX(produced, off + got);
         }
         if (!any || produced == 0) break;
 
+        // Nén nhẹ 2:1 trên -15 dBFS: làm đều tiếng to/nhỏ trong câu (chỉ khi bật tăng âm)
+        if (boost) {
+            for (UInt32 k = 0; k < produced; k++) {
+                float pk = 0;
+                for (UInt32 c = 0; c < nCh; c++) pk = fmaxf(pk, fabsf(mix[k * nCh + c]));
+                compEnv += (pk - compEnv) * (pk > compEnv ? compA : compR);
+                double g = compEnv > compThr ? pow(compThr / compEnv, 0.5) : 1.0;
+                for (UInt32 c = 0; c < nCh; c++) mix[k * nCh + c] *= (float)g;
+            }
+        }
         // Limiter có đường bao: chỉ hạ âm lượng chỗ quá to, không bóp méo dạng sóng
         for (UInt32 k = 0; k < produced; k++) {
             float pk = 0;
@@ -772,7 +882,7 @@ static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
         if (ExtAudioFileWrite(out, produced, &ob) != noErr) break;
     }
     ExtAudioFileDispose(out);
-    for (NSUInteger i = 0; i < n; i++) if (st[i].f) ExtAudioFileDispose(st[i].f);
+    for (NSUInteger i = 0; i < n; i++) { if (st[i].f) ExtAudioFileDispose(st[i].f); CRXSNRFree(st[i].nr); }
     CRXSLog(@"trộn: %.0f Hz, %u kênh, %u bps%@, tăng âm %ld, lọc ồn %d", rate, (unsigned)nCh, (unsigned)bitrate,
             quality == 3 ? @" (ALAC)" : @"", (long)boost, denoise);
     return YES;
