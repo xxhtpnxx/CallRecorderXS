@@ -43,7 +43,11 @@
 #define kTGChat          @"tg.chat"
 #define kICloudEnabled   @"icloud.enabled"
 #define kBackupSince     @"backup.since"     // chỉ tự sao lưu bản ghi mới hơn mốc này
-#define kVoiceBoost       @"voiceBoost"       // tăng âm lượng bản ghi (chuẩn hoá)
+#define kVoiceBoost       @"voiceBoost"       // (cũ) tăng âm — thay bằng kBoostLevel
+#define kQuality          @"quality"          // 0 Tiết kiệm, 1 Chuẩn, 2 Cao, 3 Gốc (ALAC không nén)
+#define kStereoSplit      @"stereoSplit"      // 0 mono, 1 stereo: mình bên trái, người kia bên phải
+#define kBoostLevel       @"boostLevel"       // 0 tắt, 1 nhẹ, 2 mạnh
+#define kDenoise          @"denoise"          // lọc tiếng ù + giảm ồn nền khi im lặng
 
 NSDictionary *CRXSPrefs(void);
 BOOL CRXSPrefBool(NSDictionary *p, NSString *key, BOOL def);

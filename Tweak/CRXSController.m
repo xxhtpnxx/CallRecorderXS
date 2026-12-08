@@ -494,87 +494,182 @@ static id CRXSValue(id obj, NSString *key) {
 
 #pragma mark - Trộn & mã hoá AAC
 
-- (BOOL)mix:(NSArray<CRXSRaw *> *)streams to:(NSString *)outPath {
-    NSUInteger n = streams.count;
-    ExtAudioFileRef in[8] = {0};
-    UInt64 pad[8] = {0};
-    n = MIN(n, 8);
-    double minTag = DBL_MAX;
-    for (CRXSRaw *r in streams) minTag = MIN(minTag, r.tagMs);
+// ---- Bộ lọc thông cao (bỏ tiếng ù < ~90Hz), biquad RBJ ----
+typedef struct { double b0, b1, b2, a1, a2, x1, x2, y1, y2; } CRXSBiquad;
 
-    AudioStreamBasicDescription cf = [self floatMono:kOutRate];
-    double sumSq = 0;
+static CRXSBiquad CRXSHighPass(double fc, double fs) {
+    double w0 = 2 * M_PI * fc / fs, cw = cos(w0), al = sin(w0) / (2 * 0.7071);
+    double a0 = 1 + al;
+    CRXSBiquad q = {0};
+    q.b0 = (1 + cw) / 2 / a0; q.b1 = -(1 + cw) / a0; q.b2 = (1 + cw) / 2 / a0;
+    q.a1 = -2 * cw / a0;      q.a2 = (1 - al) / a0;
+    return q;
+}
+
+static inline float CRXSBiquadRun(CRXSBiquad *q, float x) {
+    double y = q->b0 * x + q->b1 * q->x1 + q->b2 * q->x2 - q->a1 * q->y1 - q->a2 * q->y2;
+    q->x2 = q->x1; q->x1 = x; q->y2 = q->y1; q->y1 = y;
+    return (float)y;
+}
+
+// Trạng thái xử lý cho từng luồng
+typedef struct {
+    ExtAudioFileRef f;
+    UInt64 pad;          // khung im lặng chèn đầu để canh thời điểm
+    BOOL alive;
+    int ch;              // 0 trái, 1 phải (stereo)
+    double gain;         // chuẩn hoá riêng từng giọng
+    CRXSBiquad hp;
+    double env, gateGain; // giảm ồn khi im lặng
+} CRXSStream;
+
+static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
+    AudioConverterRef conv = NULL; UInt32 sz = sizeof(conv);
+    if (ExtAudioFileGetProperty(f, kExtAudioFileProperty_AudioConverter, &sz, &conv) != noErr || !conv) return;
+    UInt32 q = kAudioConverterQuality_Max;
+    AudioConverterSetProperty(conv, kAudioConverterSampleRateConverterQuality, sizeof(q), &q);
+    UInt32 cx = kAudioConverterSampleRateConverterComplexity_Mastering;
+    AudioConverterSetProperty(conv, kAudioConverterSampleRateConverterComplexity, sizeof(cx), &cx);
+    CFArrayRef cfg = NULL;
+    ExtAudioFileSetProperty(f, kExtAudioFileProperty_ConverterConfig, sizeof(cfg), &cfg);
+}
+
+- (BOOL)mix:(NSArray<CRXSRaw *> *)streams to:(NSString *)outPath {
+    NSDictionary *p = CRXSPrefs();
+    NSInteger quality = CRXSPrefInt(p, kQuality, 1);
+    BOOL stereo = CRXSPrefBool(p, kStereoSplit, NO);
+    NSInteger boost = p[kBoostLevel] ? CRXSPrefInt(p, kBoostLevel, 1) : (CRXSPrefBool(p, kVoiceBoost, YES) ? 1 : 0);
+    BOOL denoise = CRXSPrefBool(p, kDenoise, YES);
+
+    const double rates[]   = { 16000, 24000, 44100, 44100 };
+    const UInt32 bitrates[] = { 32000, 64000, 128000, 0 };
+    quality = MAX(0, MIN(3, quality));
+    double rate = rates[quality];
+    UInt32 nCh = stereo ? 2 : 1;
+    // stereo cần nhiều bit hơn để giữ chất lượng mỗi kênh
+    UInt32 bitrate = stereo && quality < 3 ? (UInt32[]){48000, 96000, 160000}[quality] : bitrates[quality];
+
+    NSUInteger n = MIN(streams.count, (NSUInteger)8);
+    CRXSStream st[8];
+    memset(st, 0, sizeof(st));
+    double minTag = DBL_MAX;
+    for (NSUInteger i = 0; i < n; i++) minTag = MIN(minTag, streams[i].tagMs);
+
+    AudioStreamBasicDescription cf = [self floatMono:rate];
+    // Mức mục tiêu ~ -20 dBFS; giới hạn khuếch đại theo mức người dùng chọn
+    const double target = 0.10;
+    const double maxGain = boost == 2 ? 4.0 : (boost == 1 ? 2.0 : 1.0);
     for (NSUInteger i = 0; i < n; i++) {
         CRXSRaw *r = streams[i];
-        if (ExtAudioFileOpenURL((__bridge CFURLRef)[NSURL fileURLWithPath:r.path], &in[i]) != noErr) in[i] = NULL;
-        else ExtAudioFileSetProperty(in[i], kExtAudioFileProperty_ClientDataFormat, sizeof(cf), &cf);
-        pad[i] = (UInt64)((r.tagMs - minTag) / 1000.0 * kOutRate); // canh thời điểm giữa các tiến trình
-        sumSq += r.rms * r.rms;
+        if (ExtAudioFileOpenURL((__bridge CFURLRef)[NSURL fileURLWithPath:r.path], &st[i].f) != noErr) { st[i].f = NULL; continue; }
+        ExtAudioFileSetProperty(st[i].f, kExtAudioFileProperty_ClientDataFormat, sizeof(cf), &cf);
+        CRXSMaxQualitySRC(st[i].f);
+        st[i].alive = YES;
+        st[i].pad = (UInt64)((r.tagMs - minTag) / 1000.0 * rate);
+        st[i].ch = r.kind == 0 ? 0 : (r.kind == 1 ? 1 : (int)(i % 2));   // mic = mình (trái), loa = người kia (phải)
+        st[i].gain = (boost && r.rms > 0) ? fmin(maxGain, fmax(1.0, target / r.rms)) : 1.0;
+        st[i].hp = CRXSHighPass(90, rate);
+        st[i].gateGain = 1.0;
     }
 
-    // Tăng âm thông minh: đưa về ~-20 dBFS, giới hạn x6, có limiter mềm
-    double gain = 1.0;
-    if (CRXSPrefBool(CRXSPrefs(), kVoiceBoost, YES) && sumSq > 0)
-        gain = fmin(6.0, fmax(1.0, 0.1 / sqrt(sumSq)));
-
-    AudioStreamBasicDescription aac = {0};
-    aac.mSampleRate = kOutRate;
-    aac.mFormatID = kAudioFormatMPEG4AAC;
-    aac.mChannelsPerFrame = 1;
+    AudioStreamBasicDescription ofmt = {0};
+    ofmt.mSampleRate = rate;
+    ofmt.mChannelsPerFrame = nCh;
+    UInt32 ftype = kAudioFileM4AType;
+    if (quality == 3) {
+        ofmt.mFormatID = kAudioFormatAppleLossless;
+        ofmt.mFormatFlags = kAppleLosslessFormatFlag_16BitSourceData;
+        ofmt.mFramesPerPacket = 4096;
+    } else {
+        ofmt.mFormatID = kAudioFormatMPEG4AAC;
+    }
     ExtAudioFileRef out = NULL;
     [NSFileManager.defaultManager removeItemAtPath:outPath error:nil];
-    OSStatus st = ExtAudioFileCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:outPath],
-                                            kAudioFileM4AType, &aac, NULL, kAudioFileFlags_EraseFile, &out);
-    if (st != noErr) { CRXSLog(@"tạo m4a lỗi %d", (int)st); goto fail; }
-    ExtAudioFileSetProperty(out, kExtAudioFileProperty_ClientDataFormat, sizeof(cf), &cf);
-    {
+    OSStatus err = ExtAudioFileCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:outPath], ftype, &ofmt, NULL,
+                                             kAudioFileFlags_EraseFile, &out);
+    if (err != noErr) {
+        CRXSLog(@"tạo file ra lỗi %d", (int)err);
+        for (NSUInteger i = 0; i < n; i++) if (st[i].f) ExtAudioFileDispose(st[i].f);
+        return NO;
+    }
+    AudioStreamBasicDescription ocf = cf;
+    ocf.mChannelsPerFrame = nCh;
+    ocf.mBytesPerFrame = ocf.mBytesPerPacket = 4 * nCh;   // float xen kẽ
+    ExtAudioFileSetProperty(out, kExtAudioFileProperty_ClientDataFormat, sizeof(ocf), &ocf);
+    if (bitrate) {
         AudioConverterRef conv = NULL; UInt32 sz = sizeof(conv);
         if (ExtAudioFileGetProperty(out, kExtAudioFileProperty_AudioConverter, &sz, &conv) == noErr && conv) {
-            UInt32 br = 48000;
-            AudioConverterSetProperty(conv, kAudioConverterEncodeBitRate, sizeof(br), &br);
+            AudioConverterSetProperty(conv, kAudioConverterEncodeBitRate, sizeof(bitrate), &bitrate);
+            UInt32 q = kAudioConverterQuality_Max;
+            AudioConverterSetProperty(conv, kAudioConverterCodecQuality, sizeof(q), &q);
             CFArrayRef cfg = NULL;
             ExtAudioFileSetProperty(out, kExtAudioFileProperty_ConverterConfig, sizeof(cfg), &cfg);
         }
     }
 
-    {
-        const UInt32 N = kChunk;
-        float mixbuf[kChunk], tmp[kChunk];
-        BOOL alive[8];
-        for (NSUInteger i = 0; i < n; i++) alive[i] = in[i] != NULL;
-        while (1) {
-            memset(mixbuf, 0, sizeof(mixbuf));
-            UInt32 produced = 0;
-            BOOL any = NO;
-            for (NSUInteger i = 0; i < n; i++) {
-                if (!alive[i]) continue;
-                any = YES;
-                UInt32 off = 0;
-                if (pad[i]) { off = (UInt32)MIN((UInt64)N, pad[i]); pad[i] -= off; }
-                UInt32 want = N - off, got = want;
-                if (want) {
-                    AudioBufferList abl = { 1, { { 1, (UInt32)(want * sizeof(float)), tmp } } };
-                    if (ExtAudioFileRead(in[i], &got, &abl) != noErr || got == 0) { alive[i] = NO; got = 0; }
-                    for (UInt32 k = 0; k < got; k++) mixbuf[off + k] += tmp[k];
+    // Hệ số bám đường bao: giảm ồn (attack 5ms, release 150ms), limiter (release 120ms)
+    const double envA = 1 - exp(-1.0 / (0.005 * rate)), envR = 1 - exp(-1.0 / (0.150 * rate));
+    const double gateSmooth = 1 - exp(-1.0 / (0.030 * rate));
+    const double limRel = 1 - exp(-1.0 / (0.120 * rate));
+    const double gateThr = 0.004;   // ~ -48 dBFS: dưới mức này coi là im lặng/ồn nền
+    const float ceiling = 0.92f;
+    double limEnv = 1.0;
+
+    float tmp[kChunk], mix[kChunk * 2];
+    while (1) {
+        memset(mix, 0, sizeof(mix));
+        UInt32 produced = 0;
+        BOOL any = NO;
+        for (NSUInteger i = 0; i < n; i++) {
+            if (!st[i].alive) continue;
+            any = YES;
+            UInt32 off = 0;
+            if (st[i].pad) { off = (UInt32)MIN((UInt64)kChunk, st[i].pad); st[i].pad -= off; }
+            UInt32 want = kChunk - off, got = want;
+            if (want) {
+                AudioBufferList abl = { 1, { { 1, (UInt32)(want * sizeof(float)), tmp } } };
+                if (ExtAudioFileRead(st[i].f, &got, &abl) != noErr || got == 0) { st[i].alive = NO; got = 0; }
+                for (UInt32 k = 0; k < got; k++) {
+                    float x = tmp[k];
+                    if (denoise) {
+                        x = CRXSBiquadRun(&st[i].hp, x);
+                        double a = fabs(x);
+                        st[i].env += (a - st[i].env) * (a > st[i].env ? envA : envR);
+                        // giảm tối đa ~12dB khi chỉ còn ồn nền, mở lại êm khi có giọng
+                        double g = st[i].env >= gateThr ? 1.0 : fmax(0.25, st[i].env / gateThr);
+                        st[i].gateGain += (g - st[i].gateGain) * gateSmooth;
+                        x *= st[i].gateGain;
+                    }
+                    x *= st[i].gain;
+                    UInt32 idx = off + k;
+                    if (nCh == 2) mix[idx * 2 + st[i].ch] += x;
+                    else mix[idx] += x;
                 }
-                produced = MAX(produced, off + got);
             }
-            if (!any || produced == 0) break;
-            for (UInt32 k = 0; k < produced; k++) {
-                float y = mixbuf[k] * gain;
-                if (fabsf(y) > 0.9f) y = copysignf(0.9f + 0.1f * tanhf((fabsf(y) - 0.9f) * 10.0f), y);
-                mixbuf[k] = y;
-            }
-            AudioBufferList ob = { 1, { { 1, (UInt32)(produced * sizeof(float)), mixbuf } } };
-            if (ExtAudioFileWrite(out, produced, &ob) != noErr) break;
+            produced = MAX(produced, off + got);
         }
+        if (!any || produced == 0) break;
+
+        // Limiter có đường bao: chỉ hạ âm lượng chỗ quá to, không bóp méo dạng sóng
+        for (UInt32 k = 0; k < produced; k++) {
+            float pk = 0;
+            for (UInt32 c = 0; c < nCh; c++) pk = fmaxf(pk, fabsf(mix[k * nCh + c]));
+            double need = pk * limEnv > ceiling ? ceiling / pk : 1.0;
+            if (need < limEnv) limEnv = need;                  // hạ ngay
+            else limEnv += (fmin(1.0, need) - limEnv) * limRel; // nhả từ từ
+            for (UInt32 c = 0; c < nCh; c++) {
+                float y = mix[k * nCh + c] * (float)limEnv;
+                mix[k * nCh + c] = fmaxf(-1.0f, fminf(1.0f, y));
+            }
+        }
+        AudioBufferList ob = { 1, { { nCh, (UInt32)(produced * nCh * sizeof(float)), mix } } };
+        if (ExtAudioFileWrite(out, produced, &ob) != noErr) break;
     }
     ExtAudioFileDispose(out);
-    for (NSUInteger i = 0; i < n; i++) if (in[i]) ExtAudioFileDispose(in[i]);
+    for (NSUInteger i = 0; i < n; i++) if (st[i].f) ExtAudioFileDispose(st[i].f);
+    CRXSLog(@"trộn: %.0f Hz, %u kênh, %u bps%@, tăng âm %ld, lọc ồn %d", rate, (unsigned)nCh, (unsigned)bitrate,
+            quality == 3 ? @" (ALAC)" : @"", (long)boost, denoise);
     return YES;
-fail:
-    for (NSUInteger i = 0; i < n; i++) if (in[i]) ExtAudioFileDispose(in[i]);
-    return NO;
 }
 
 #pragma mark - Hoàn tất một cuộc gọi

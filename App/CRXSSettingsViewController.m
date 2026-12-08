@@ -61,8 +61,15 @@
             TXT(kWhitelist, @"Luôn ghi", @"0912345678, Sếp*"),
             TXT(kBlacklist, @"Không bao giờ ghi", @"1900*, 18001091"),
             NUM(kMinDuration, @"Xoá nếu cuộc gọi ngắn hơn", 3, @"giây")]},
+        @{@"h": @"Chất lượng ghi âm",
+          @"f": @"Dung lượng mỗi phút (mono): Tiết kiệm ~0.25 MB · Chuẩn ~0.5 MB · Cao ~1 MB · Gốc ~3–5 MB (không nén, ALAC).\nStereo tách: giọng bạn bên tai trái, người kia bên tai phải — dễ nghe khi nói chồng nhau.\nTăng âm Mạnh có thể làm rõ tiếng ồn nền; nếu thấy rè hãy để Nhẹ hoặc Tắt.\nÁp dụng cho các cuộc ghi mới.",
+          @"rows": @[
+            @{@"t": @"seg", @"k": kQuality, @"l": @"Chất lượng", @"d": @1, @"o": @[@"Tiết kiệm", @"Chuẩn", @"Cao", @"Gốc"]},
+            @{@"t": @"seg", @"k": kStereoSplit, @"l": @"Kênh", @"d": @0, @"o": @[@"Mono", @"Stereo tách"]},
+            @{@"t": @"seg", @"k": kBoostLevel, @"l": @"Tăng âm", @"d": @1, @"o": @[@"Tắt", @"Nhẹ", @"Mạnh"]},
+            SW(kDenoise, @"Lọc tiếng ù và ồn nền", YES)]},
         @{@"h": @"Âm thanh", @"rows": @[
-            SW(kVoiceBoost, @"Tự tăng âm lượng giọng nói", YES),
+
             SW(kSmartFilter, @"Lọc luồng thông minh (chống vọng)", YES)]},
         @{@"h": @"Lưu trữ", @"f": @"Tự dọn chạy khi có bản ghi mới và mỗi 6 giờ. Giới hạn dung lượng 0 = tắt, xoá từ bản cũ nhất.", @"rows": @[
             @{@"t": @"days", @"k": kAutoDeleteDays, @"l": @"Tự xoá bản ghi cũ hơn"},
