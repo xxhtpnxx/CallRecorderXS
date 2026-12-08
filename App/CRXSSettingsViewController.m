@@ -252,6 +252,47 @@
     [self presentViewController:a animated:YES completion:nil];
 }
 
+// Gửi văn bản log dạng file .txt qua bảng chia sẻ của iOS (do SpringBoard mở — không văng)
+- (void)shareText:(NSString *)text name:(NSString *)name {
+    NSString *dir = @"/var/mobile/Documents/GhiAmXS";
+    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSDateFormatter *df = [NSDateFormatter new];
+    df.dateFormat = @"yyyyMMdd_HHmm";
+    NSString *path = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@_%@.txt", name, [df stringFromDate:NSDate.date]]];
+    NSString *head = [NSString stringWithFormat:@"Ghi âm XS %@ · iOS %@\n\n",
+                      NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"], UIDevice.currentDevice.systemVersion];
+    if (![[head stringByAppendingString:text ?: @""] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil]) {
+        UIPasteboard.generalPasteboard.string = text;
+        [self alert:@"Không tạo được file" msg:@"Đã sao chép log vào bộ nhớ tạm, bạn dán vào tin nhắn nhé."];
+        return;
+    }
+    [@{ @"path": path } writeToFile:CRXS_SHARE_REQ atomically:YES];
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR(CRXS_N_SHARE), NULL, NULL, YES);
+}
+
+- (NSArray<UIBarButtonItem *> *)logButtonsFor:(UITextView *)tv name:(NSString *)name clear:(SEL)clearSel {
+    __weak typeof(self) ws = self;
+    __weak UITextView *wtv = tv;
+    UIBarButtonItem *share = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"square.and.arrow.up"]
+        primaryAction:[UIAction actionWithHandler:^(UIAction *a) { [ws shareText:wtv.text name:name]; }]];
+    UIBarButtonItem *copy = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"doc.on.doc"]
+        primaryAction:[UIAction actionWithHandler:^(UIAction *a) {
+            UIPasteboard.generalPasteboard.string = wtv.text;
+            [ws alert:@"Đã sao chép" msg:nil];
+        }]];
+    UIBarButtonItem *clear = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"trash"]
+        primaryAction:[UIAction actionWithHandler:^(UIAction *a) {
+            ((void (*)(id, SEL))[ws methodForSelector:clearSel])(ws, clearSel);
+        }]];
+    clear.tintColor = UIColor.systemRedColor;
+    return @[share, copy, clear];
+}
+
+- (void)clearCrashLog {
+    [NSFileManager.defaultManager removeItemAtPath:CRXS_ROOT_DIR @"/app-crash.log" error:nil];
+    [self.navigationController popViewControllerAnimated:YES];
+}
+
 - (void)showLog {
     NSString *log = [NSString stringWithContentsOfFile:CRXS_LOG_PATH encoding:NSUTF8StringEncoding error:nil];
     if (!log.length) { [self alert:@"Log trống" msg:@"Bật Debug rồi thực hiện một cuộc gọi để có log."]; return; }
@@ -262,8 +303,7 @@
     tv.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
     tv.text = log.length > 60000 ? [log substringFromIndex:log.length - 60000] : log;
     vc.view = tv;
-    vc.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Xoá log" style:UIBarButtonItemStylePlain
-                                                                           target:self action:@selector(clearLog)];
+    vc.navigationItem.rightBarButtonItems = [self logButtonsFor:tv name:@"crxs-log" clear:@selector(clearLog)];
     [self.navigationController pushViewController:vc animated:YES];
     dispatch_async(dispatch_get_main_queue(), ^{
         [tv scrollRangeToVisible:NSMakeRange(tv.text.length - 1, 1)];
@@ -280,11 +320,7 @@
     tv.font = [UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular];
     tv.text = log.length > 40000 ? [log substringFromIndex:log.length - 40000] : (log ?: @"Chưa có lỗi nào.");
     vc.view = tv;
-    __weak UITextView *wtv = tv;
-    vc.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Sao chép" style:UIBarButtonItemStylePlain
-        target:nil action:nil];
-    vc.navigationItem.rightBarButtonItem.primaryAction = [UIAction actionWithTitle:@"Sao chép" image:nil identifier:nil
-        handler:^(UIAction *a) { UIPasteboard.generalPasteboard.string = wtv.text; }];
+    vc.navigationItem.rightBarButtonItems = [self logButtonsFor:tv name:@"crxs-crash" clear:@selector(clearCrashLog)];
     [self.navigationController pushViewController:vc animated:YES];
     dispatch_async(dispatch_get_main_queue(), ^{ if (tv.text.length) [tv scrollRangeToVisible:NSMakeRange(tv.text.length - 1, 1)]; });
 }
