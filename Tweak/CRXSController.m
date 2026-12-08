@@ -50,6 +50,7 @@
 @property (nonatomic, strong) NSTimer *recTimer;
 @property (nonatomic) double recStartMs;
 @property (nonatomic) BOOL recIslandMode;
+@property (nonatomic, strong) UIWindow *shareWindow;
 @end
 
 @implementation CRXSController
@@ -68,6 +69,8 @@
         [fm createDirectoryAtPath:d withIntermediateDirectories:YES
                        attributes:@{NSFilePosixPermissions: @0777} error:nil];
 
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, CRXSShareCB,
+                                    CFSTR(CRXS_N_SHARE), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
     dispatch_async(dispatch_get_main_queue(), ^{
         self.observer = [CXCallObserver new];
         [self.observer setDelegate:self queue:dispatch_get_main_queue()];
@@ -170,6 +173,46 @@
     [self.recTimer invalidate]; self.recTimer = nil;
     self.recWindow.hidden = YES;
     self.recWindow = nil; self.recLabel = nil; self.recDot = nil;
+}
+
+#pragma mark - Bảng chia sẻ chạy trong SpringBoard (app tự mở bị văng trong MobileIcons)
+
+static void CRXSShareCB(CFNotificationCenterRef c, void *o, CFStringRef n, const void *obj, CFDictionaryRef u) {
+    dispatch_async(dispatch_get_main_queue(), ^{ [[CRXSController shared] presentShareFromRequest]; });
+}
+
+- (void)presentShareFromRequest {
+    NSDictionary *req = [NSDictionary dictionaryWithContentsOfFile:CRXS_SHARE_REQ];
+    [NSFileManager.defaultManager removeItemAtPath:CRXS_SHARE_REQ error:nil];
+    NSString *path = req[@"path"];
+    if (!path.length || ![NSFileManager.defaultManager fileExistsAtPath:path]) { CRXSLog(@"share: không có file"); return; }
+    if (self.shareWindow) return;   // đang mở rồi
+
+    UIWindowScene *scene = nil;
+    for (UIScene *sc in UIApplication.sharedApplication.connectedScenes)
+        if ([sc isKindOfClass:UIWindowScene.class]) { scene = (UIWindowScene *)sc; break; }
+    UIWindow *w = scene ? [[UIWindow alloc] initWithWindowScene:scene] : [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    w.frame = UIScreen.mainScreen.bounds;
+    w.windowLevel = UIWindowLevelAlert + 10;
+    w.backgroundColor = UIColor.clearColor;
+    UIViewController *vc = [UIViewController new];
+    vc.view.backgroundColor = UIColor.clearColor;
+    w.rootViewController = vc;
+    w.hidden = NO;
+    [w makeKeyAndVisible];
+    self.shareWindow = w;
+
+    UIActivityViewController *av = [[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:path]]
+                                                                     applicationActivities:nil];
+    av.popoverPresentationController.sourceView = vc.view;
+    av.popoverPresentationController.sourceRect = CGRectMake(vc.view.bounds.size.width / 2, vc.view.bounds.size.height - 40, 1, 1);
+    __weak typeof(self) ws = self;
+    av.completionWithItemsHandler = ^(UIActivityType t, BOOL done, NSArray *items, NSError *e) {
+        CRXSLog(@"share: %@ %@", t ?: @"huỷ", done ? @"xong" : @"");
+        ws.shareWindow.hidden = YES;
+        ws.shareWindow = nil;
+    };
+    [vc presentViewController:av animated:YES completion:nil];
 }
 
 #pragma mark - Lấy thông tin cuộc gọi

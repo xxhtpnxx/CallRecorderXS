@@ -15,6 +15,8 @@
 #define CRXS_N_STOP       "com.htpn.crxs.stop"
 #define CRXS_N_PREFS      "com.htpn.crxs.prefs"             // app đổi cài đặt
 #define CRXS_N_UPDATED    "com.htpn.crxs.updated"           // có bản ghi mới / index thay đổi
+#define CRXS_N_SHARE      "com.htpn.crxs.share"             // app nhờ SpringBoard mở bảng chia sẻ
+#define CRXS_SHARE_REQ    CRXS_ROOT_DIR @"/share-request.plist"
 
 #define CRXS_RAW_PREFIX   @"crxs_"
 

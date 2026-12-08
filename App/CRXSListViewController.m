@@ -452,7 +452,14 @@ void CRXSShareRecord(UIViewController *host, NSDictionary *r, UIView *sourceView
     UIView *anchor = sourceView ?: host.view;
     UIAlertController *sh = [UIAlertController alertControllerWithTitle:u.lastPathComponent message:nil
                                                          preferredStyle:UIAlertControllerStyleActionSheet];
-    [sh addAction:[UIAlertAction actionWithTitle:@"Chia sẻ…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+    [sh addAction:[UIAlertAction actionWithTitle:@"Chia sẻ (Zalo, Messenger, AirDrop…)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        // Bảng chia sẻ do SpringBoard mở (trong app bị iOS làm văng ở MobileIcons)
+        NSURL *d = CRXSCopyToDocuments(u);
+        CRXSAppBreadcrumb(@"share: qua SpringBoard");
+        [@{ @"path": (d ?: u).path } writeToFile:CRXS_SHARE_REQ atomically:YES];
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR(CRXS_N_SHARE), NULL, NULL, YES);
+    }]];
+    [sh addAction:[UIAlertAction actionWithTitle:@"Chia sẻ trong app (có thể văng)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         CRXSAppBreadcrumb(@"share: UIActivityViewController");
         @try {
             CRXSShareItem *item = [CRXSShareItem new];
