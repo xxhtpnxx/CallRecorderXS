@@ -506,6 +506,15 @@ static CRXSBiquad CRXSHighPass(double fc, double fs) {
     return q;
 }
 
+static CRXSBiquad CRXSLowPass(double fc, double fs) {
+    double w0 = 2 * M_PI * fc / fs, cw = cos(w0), al = sin(w0) / (2 * 0.7071);
+    double a0 = 1 + al;
+    CRXSBiquad q = {0};
+    q.b0 = (1 - cw) / 2 / a0; q.b1 = (1 - cw) / a0; q.b2 = (1 - cw) / 2 / a0;
+    q.a1 = -2 * cw / a0;      q.a2 = (1 - al) / a0;
+    return q;
+}
+
 static inline float CRXSBiquadRun(CRXSBiquad *q, float x) {
     double y = q->b0 * x + q->b1 * q->x1 + q->b2 * q->x2 - q->a1 * q->y1 - q->a2 * q->y2;
     q->x2 = q->x1; q->x1 = x; q->y2 = q->y1; q->y1 = y;
@@ -520,6 +529,8 @@ typedef struct {
     int ch;              // 0 trái, 1 phải (stereo)
     double gain;         // chuẩn hoá riêng từng giọng
     CRXSBiquad hp;
+    CRXSBiquad lp1, lp2;  // low-pass bậc 4 cho giọng bên kia
+    BOOL useLP;
     double env, gateGain; // giảm ồn khi im lặng
 } CRXSStream;
 
@@ -540,6 +551,7 @@ static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
     BOOL stereo = CRXSPrefBool(p, kStereoSplit, NO);
     NSInteger boost = p[kBoostLevel] ? CRXSPrefInt(p, kBoostLevel, 1) : (CRXSPrefBool(p, kVoiceBoost, YES) ? 1 : 0);
     BOOL denoise = CRXSPrefBool(p, kDenoise, YES);
+    BOOL smooth = CRXSPrefBool(p, kSmoothRemote, YES);
 
     const double rates[]   = { 16000, 24000, 44100, 44100 };
     const UInt32 bitrates[] = { 32000, 64000, 128000, 0 };
@@ -569,6 +581,19 @@ static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
         st[i].ch = r.kind == 0 ? 0 : (r.kind == 1 ? 1 : (int)(i % 2));   // mic = mình (trái), loa = người kia (phải)
         st[i].gain = (boost && r.rms > 0) ? fmin(maxGain, fmax(1.0, target / r.rms)) : 1.0;
         st[i].hp = CRXSHighPass(90, rate);
+        // Giọng bên kia (không phải mic): cắt nhiễu cao tần sinh ra khi nâng tần số mẫu từ tiếng điện thoại
+        if (smooth && r.kind != 0) {
+            AudioStreamBasicDescription src = {0}; UInt32 sz = sizeof(src);
+            ExtAudioFileGetProperty(st[i].f, kExtAudioFileProperty_FileDataFormat, &sz, &src);
+            double srcRate = src.mSampleRate > 0 ? src.mSampleRate : rate;
+            double fc = fmin(fmin(0.45 * srcRate, 7000.0), 0.45 * rate);
+            if (fc > 1000) {
+                st[i].lp1 = CRXSLowPass(fc, rate);
+                st[i].lp2 = CRXSLowPass(fc, rate);
+                st[i].useLP = YES;
+            }
+            CRXSLog(@"  giọng bên kia: gốc %.0f Hz -> lọc %.0f Hz", srcRate, fc);
+        }
         st[i].gateGain = 1.0;
     }
 
@@ -631,6 +656,7 @@ static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
                 if (ExtAudioFileRead(st[i].f, &got, &abl) != noErr || got == 0) { st[i].alive = NO; got = 0; }
                 for (UInt32 k = 0; k < got; k++) {
                     float x = tmp[k];
+                    if (st[i].useLP) x = CRXSBiquadRun(&st[i].lp2, CRXSBiquadRun(&st[i].lp1, x));
                     if (denoise) {
                         x = CRXSBiquadRun(&st[i].hp, x);
                         double a = fabs(x);

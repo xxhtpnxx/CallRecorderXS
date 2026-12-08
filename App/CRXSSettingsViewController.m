@@ -67,6 +67,7 @@
             @{@"t": @"seg", @"k": kQuality, @"l": @"Chất lượng", @"d": @1, @"o": @[@"Tiết kiệm", @"Chuẩn", @"Cao", @"Gốc"]},
             @{@"t": @"seg", @"k": kStereoSplit, @"l": @"Kênh", @"d": @0, @"o": @[@"Mono", @"Stereo tách"]},
             @{@"t": @"seg", @"k": kBoostLevel, @"l": @"Tăng âm", @"d": @1, @"o": @[@"Tắt", @"Nhẹ", @"Mạnh"]},
+            SW(kSmoothRemote, @"Làm mượt giọng bên kia (giảm rè)", YES),
             SW(kDenoise, @"Lọc tiếng ù và ồn nền", YES)]},
         @{@"h": @"Âm thanh", @"rows": @[
 

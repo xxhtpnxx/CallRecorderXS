@@ -100,11 +100,11 @@ static ExtAudioFileRef CRXSOpenFile(int idx, CRXSKind kind, const AudioStreamBas
     AudioStreamBasicDescription ff = {0};
     ff.mSampleRate       = client->mSampleRate;
     ff.mFormatID         = kAudioFormatLinearPCM;
-    ff.mFormatFlags      = kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked;
+    ff.mFormatFlags      = kLinearPCMFormatFlagIsFloat | kLinearPCMFormatFlagIsPacked;   // float: không cắt đỉnh
     ff.mChannelsPerFrame = 1;                 // thoại: mono là đủ, file nhỏ
-    ff.mBitsPerChannel   = 16;
-    ff.mBytesPerFrame    = 2;
-    ff.mBytesPerPacket   = 2;
+    ff.mBitsPerChannel   = 32;
+    ff.mBytesPerFrame    = 4;
+    ff.mBytesPerPacket   = 4;
     ff.mFramesPerPacket  = 1;
 
     ExtAudioFileRef f = NULL;
@@ -115,6 +115,8 @@ static ExtAudioFileRef CRXSOpenFile(int idx, CRXSKind kind, const AudioStreamBas
         ExtAudioFileDispose(f);
         return NULL;
     }
+    UInt32 ioBuf = 1024 * 1024;   // bộ đệm lớn: không rơi mẫu khi máy bận
+    ExtAudioFileSetProperty(f, kExtAudioFileProperty_IOBufferSizeBytes, sizeof(ioBuf), &ioBuf);
     ExtAudioFileWriteAsync(f, 0, NULL); // khởi tạo bộ đệm async ngoài luồng realtime
     CRXSLog(@"mở luồng %@ (%.0f Hz, %u kênh)", name, client->mSampleRate, client->mChannelsPerFrame);
     return f;
