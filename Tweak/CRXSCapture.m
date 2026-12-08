@@ -10,17 +10,20 @@
 #import "CRXSShared.h"
 #include <stdatomic.h>
 #include <unistd.h>
+#include <mach/mach_time.h>
 
 #define kMaxSlots 32
-#define kMaxAuxFiles 8      // giới hạn chỉ cho luồng phụ (process/converter); mic/loa luôn được ghi
+#define kMaxAuxFiles 24     // giới hạn chỉ cho luồng phụ (process/converter); mic/loa luôn được ghi
 #define kMaxConv  64
 
-enum { kSlotEmpty = 0, kSlotPending, kSlotReady, kSlotIgnored };
+enum { kSlotEmpty = 0, kSlotPending, kSlotReady, kSlotIgnored, kSlotDone };
 
 typedef struct {
     _Atomic uintptr_t key;      // (pointer | kind), 0 = trống
     _Atomic int state;
     ExtAudioFileRef file;
+    _Atomic uint64_t lastWrite;   // mach_absolute_time lần ghi cuối
+    int kind;
 } CRXSSlot;
 
 typedef struct {
@@ -145,6 +148,8 @@ static void CRXSPrepareSlot(int idx, void *obj, CRXSKind kind, const AudioStream
         BOOL aux = (kind == CRXSKindProcess || kind == CRXSKindConverter);
         if (aux && atomic_load(&gOpenFiles) >= kMaxAuxFiles) { atomic_store(&s->state, kSlotIgnored); return; }
         s->file = CRXSOpenFile(idx, kind, &f);
+        s->kind = kind;
+        atomic_store(&s->lastWrite, mach_absolute_time());
         if (s->file && aux) atomic_fetch_add(&gOpenFiles, 1);
         atomic_store_explicit(&s->state, s->file ? kSlotReady : kSlotIgnored, memory_order_release);
     });
@@ -161,7 +166,10 @@ static void CRXSWrite(void *obj, CRXSKind kind, const AudioStreamBasicDescriptio
         uintptr_t k = atomic_load_explicit(&gSlots[i].key, memory_order_acquire);
         if (k == key) {
             if (atomic_load_explicit(&gSlots[i].state, memory_order_acquire) == kSlotReady)
+            {
                 ExtAudioFileWriteAsync(gSlots[i].file, frames, abl);
+                atomic_store_explicit(&gSlots[i].lastWrite, mach_absolute_time(), memory_order_relaxed);
+            }
             return;
         }
         if (k == 0 && freeIdx < 0) freeIdx = i;
@@ -208,6 +216,37 @@ void CRXSCaptureConverter(AudioConverterRef conv, UInt32 frames, const AudioBuff
     }
 }
 
+#pragma mark - Dọn luồng đã ngừng
+
+static double CRXSSecondsSince(uint64_t t) {
+    static mach_timebase_info_data_t tb;
+    if (!tb.denom) mach_timebase_info(&tb);
+    return (double)(mach_absolute_time() - t) * tb.numer / tb.denom / 1e9;
+}
+
+static void CRXSReapIdle(void) {
+    for (int i = 0; i < kMaxSlots; i++) {
+        CRXSSlot *s = &gSlots[i];
+        if (atomic_load(&s->state) != kSlotReady || !s->file) continue;
+        if (CRXSSecondsSince(atomic_load(&s->lastWrite)) < 1.5) continue;
+        int expected = kSlotReady;
+        if (!atomic_compare_exchange_strong(&s->state, &expected, kSlotDone)) continue;
+        usleep(30 * 1000);              // để lần ghi đang dở (nếu có) xong
+        ExtAudioFileDispose(s->file);
+        s->file = NULL;
+        if (s->kind == CRXSKindProcess || s->kind == CRXSKindConverter) atomic_fetch_sub(&gOpenFiles, 1);
+        CRXSLog(@"đóng luồng ngừng #%02d k%d", i, s->kind);
+    }
+}
+
+static void CRXSScheduleReaper(uint32_t gen) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), gQ, ^{
+        if (!CRXSIsRecording() || gen != atomic_load(&gGeneration)) return;
+        CRXSReapIdle();
+        CRXSScheduleReaper(gen);
+    });
+}
+
 #pragma mark - Phiên ghi
 
 static void CRXSStartSession(void) {
@@ -218,6 +257,7 @@ static void CRXSStartSession(void) {
         gSessionTag = [NSString stringWithFormat:@"%lld", (long long)([NSDate date].timeIntervalSince1970 * 1000)];
         atomic_fetch_add(&gGeneration, 1);
         atomic_store(&gRecording, true);
+        CRXSScheduleReaper(atomic_load(&gGeneration));
         CRXSLog(@"bắt đầu ghi -> %@", gOutDir);
     });
 }
@@ -230,7 +270,7 @@ static void CRXSStopSession(void) {
         usleep(300 * 1000); // đợi các render đang chạy kết thúc lần ghi cuối
         atomic_store(&gOpenFiles, 0);
         for (int i = 0; i < kMaxSlots; i++) {
-            if (atomic_load(&gSlots[i].state) == kSlotReady && gSlots[i].file) {
+            if ((atomic_load(&gSlots[i].state) == kSlotReady) && gSlots[i].file) {
                 ExtAudioFileDispose(gSlots[i].file);
             }
             gSlots[i].file = NULL;
