@@ -6,6 +6,7 @@
 #import <Contacts/Contacts.h>
 #import <objc/message.h>
 #include <sqlite3.h>
+#import <LinkPresentation/LinkPresentation.h>
 #import "CRXSAppPickerViewController.h"
 #import "CRXSCalendarViewController.h"
 #import "CRXSBackup.h"
@@ -396,7 +397,39 @@ static NSURL *CRXSShareCopy(NSDictionary *r) {
 
 extern void CRXSAppBreadcrumb(NSString *msg);
 
-static UIDocumentInteractionController *gDocCtl;   // phải giữ tham chiếu, nếu không sẽ văng
+// Tự cung cấp tiêu đề + icon cho bảng chia sẻ để iOS không phải tự dựng icon tài liệu
+// (log cho thấy app văng trong MobileIcons/CoreImage lúc dựng icon đó)
+@interface CRXSShareItem : NSObject <UIActivityItemSource>
+@property (nonatomic, strong) NSURL *url;
+@end
+
+@implementation CRXSShareItem
+- (id)activityViewControllerPlaceholderItem:(UIActivityViewController *)a { return self.url; }
+- (id)activityViewController:(UIActivityViewController *)a itemForActivityType:(UIActivityType)t { return self.url; }
+- (NSString *)activityViewController:(UIActivityViewController *)a subjectForActivityType:(UIActivityType)t {
+    return self.url.lastPathComponent.stringByDeletingPathExtension;
+}
+- (NSString *)activityViewController:(UIActivityViewController *)a dataTypeIdentifierForActivityType:(UIActivityType)t {
+    return @"public.mpeg-4-audio";
+}
+- (LPLinkMetadata *)activityViewControllerLinkMetadata:(UIActivityViewController *)a {
+    LPLinkMetadata *m = [LPLinkMetadata new];
+    m.title = self.url.lastPathComponent;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(120, 120)];
+    UIImage *icon = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [[UIColor colorWithRed:0.78 green:0.18 blue:0.2 alpha:1] setFill];
+        [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 120, 120) cornerRadius:27] fill];
+        UIImage *w = [[UIImage systemImageNamed:@"waveform" withConfiguration:
+                       [UIImageSymbolConfiguration configurationWithPointSize:56 weight:UIImageSymbolWeightBold]]
+                      imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+        [w drawInRect:CGRectMake((120 - w.size.width) / 2, (120 - w.size.height) / 2, w.size.width, w.size.height)];
+    }];
+    m.iconProvider = [[NSItemProvider alloc] initWithObject:icon];
+    m.imageProvider = [[NSItemProvider alloc] initWithObject:icon];
+    return m;
+}
+@end
+
 
 static NSURL *CRXSCopyToDocuments(NSURL *u) {
     NSString *dir = @"/var/mobile/Documents/GhiAmXS";
@@ -422,18 +455,13 @@ void CRXSShareRecord(UIViewController *host, NSDictionary *r, UIView *sourceView
     [sh addAction:[UIAlertAction actionWithTitle:@"Chia sẻ…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         CRXSAppBreadcrumb(@"share: UIActivityViewController");
         @try {
-            UIActivityViewController *av = [[UIActivityViewController alloc] initWithActivityItems:@[u] applicationActivities:nil];
+            CRXSShareItem *item = [CRXSShareItem new];
+            item.url = u;
+            UIActivityViewController *av = [[UIActivityViewController alloc] initWithActivityItems:@[item] applicationActivities:nil];
             av.popoverPresentationController.sourceView = anchor;
             if (barItem) av.popoverPresentationController.barButtonItem = barItem;
             [host presentViewController:av animated:YES completion:nil];
         } @catch (NSException *e) { CRXSAppBreadcrumb([@"share lỗi: " stringByAppendingString:e.reason ?: @"?"]); }
-    }]];
-    [sh addAction:[UIAlertAction actionWithTitle:@"Mở bằng app khác…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-        CRXSAppBreadcrumb(@"share: UIDocumentInteractionController");
-        gDocCtl = [UIDocumentInteractionController interactionControllerWithURL:u];
-        gDocCtl.UTI = @"public.mpeg-4-audio";
-        if (![gDocCtl presentOpenInMenuFromRect:anchor.bounds inView:anchor animated:YES])
-            [gDocCtl presentOptionsMenuFromRect:anchor.bounds inView:anchor animated:YES];
     }]];
     [sh addAction:[UIAlertAction actionWithTitle:@"Lưu vào Tệp" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         CRXSAppBreadcrumb(@"share: document picker");

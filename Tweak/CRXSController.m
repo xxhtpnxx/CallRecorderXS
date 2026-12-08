@@ -468,27 +468,38 @@ static id CRXSValue(id obj, NSString *key) {
     if (!longEnough.count) longEnough = audible;
 
     // Ưu tiên mic/loa của AU vào-ra; sau đó AudioUnitProcess; cuối cùng AudioConverter
-    for (NSArray *kinds in @[@[@0, @1], @[@3], @[@2]]) {
+    NSArray *(^best)(NSArray *, NSArray *, NSUInteger) = ^NSArray *(NSArray *pool, NSArray *kinds, NSUInteger maxN) {
         NSMutableArray *pick = [NSMutableArray array];
-        for (CRXSRaw *r in longEnough) if ([kinds containsObject:@(r.kind)]) [pick addObject:r];
-        if (!pick.count) continue;
-        // Mỗi chiều (mic/loa) giữ luồng "nặng" nhất để tránh tiếng vọng do trùng
+        for (CRXSRaw *r in pool) if ([kinds containsObject:@(r.kind)]) [pick addObject:r];
         [pick sortUsingComparator:^NSComparisonResult(CRXSRaw *a, CRXSRaw *b) {
             double wa = a.rms * a.seconds, wb = b.rms * b.seconds;
             return wa > wb ? NSOrderedAscending : (wa < wb ? NSOrderedDescending : NSOrderedSame);
         }];
-        NSMutableArray *keep = [NSMutableArray array];
-        NSMutableSet *seenKinds = [NSMutableSet set];
-        for (CRXSRaw *r in pick) {
-            if (kinds.count > 1) {
-                if ([seenKinds containsObject:@(r.kind)]) continue;
-                [seenKinds addObject:@(r.kind)];
-            }
-            [keep addObject:r];
-            if (keep.count == 2) break;
+        return pick.count > maxN ? [pick subarrayWithRange:NSMakeRange(0, maxN)] : pick;
+    };
+    NSArray *mic = best(longEnough, @[@0], 1);
+    NSArray *spk = best(longEnough, @[@1], 1);
+    if (mic.count || spk.count) {
+        NSMutableArray *keep = [NSMutableArray arrayWithArray:mic];
+        [keep addObjectsFromArray:spk];
+        // Thiếu tiếng bên kia (cuộc gọi SIM hay gặp): lấy luồng mạnh nhất ở nhóm xử lý/converter
+        if (!spk.count) {
+            NSArray *alt = best(longEnough, @[@3], 1);
+            if (!alt.count) alt = best(longEnough, @[@2], 1);
+            [keep addObjectsFromArray:alt];
+        }
+        // Thiếu mic: tương tự
+        if (!mic.count) {
+            NSArray *alt = best(longEnough, @[@3], 1);
+            if (!alt.count) alt = best(longEnough, @[@2], 1);
+            for (CRXSRaw *r in alt) if (![keep containsObject:r]) [keep addObject:r];
         }
         return keep;
     }
+    NSArray *proc = best(longEnough, @[@3], 2);
+    if (proc.count) return proc;
+    NSArray *conv = best(longEnough, @[@2], 2);
+    if (conv.count) return conv;
     return longEnough;
 }
 

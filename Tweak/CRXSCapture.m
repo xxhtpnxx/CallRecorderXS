@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #define kMaxSlots 32
+#define kMaxOpenFiles 6
 #define kMaxConv  64
 
 enum { kSlotEmpty = 0, kSlotPending, kSlotReady, kSlotIgnored };
@@ -35,6 +36,7 @@ static dispatch_queue_t gQ;
 static NSString *gOutDir;
 static NSString *gSessionTag;
 static BOOL gIsDaemon;
+static _Atomic int gOpenFiles;
 
 bool CRXSIsRecording(void) { return atomic_load_explicit(&gRecording, memory_order_relaxed); }
 
@@ -115,8 +117,6 @@ static ExtAudioFileRef CRXSOpenFile(int idx, CRXSKind kind, const AudioStreamBas
         ExtAudioFileDispose(f);
         return NULL;
     }
-    UInt32 ioBuf = 1024 * 1024;   // bộ đệm lớn: không rơi mẫu khi máy bận
-    ExtAudioFileSetProperty(f, kExtAudioFileProperty_IOBufferSizeBytes, sizeof(ioBuf), &ioBuf);
     ExtAudioFileWriteAsync(f, 0, NULL); // khởi tạo bộ đệm async ngoài luồng realtime
     CRXSLog(@"mở luồng %@ (%.0f Hz, %u kênh)", name, client->mSampleRate, client->mChannelsPerFrame);
     return f;
@@ -142,7 +142,9 @@ static void CRXSPrepareSlot(int idx, void *obj, CRXSKind kind, const AudioStream
             atomic_store(&s->state, kSlotIgnored);
             return;
         }
+        if (atomic_load(&gOpenFiles) >= kMaxOpenFiles) { atomic_store(&s->state, kSlotIgnored); return; }
         s->file = CRXSOpenFile(idx, kind, &f);
+        if (s->file) atomic_fetch_add(&gOpenFiles, 1);
         atomic_store_explicit(&s->state, s->file ? kSlotReady : kSlotIgnored, memory_order_release);
     });
 }
@@ -225,6 +227,7 @@ static void CRXSStopSession(void) {
         atomic_store(&gRecording, false);
         atomic_fetch_add(&gGeneration, 1);
         usleep(300 * 1000); // đợi các render đang chạy kết thúc lần ghi cuối
+        atomic_store(&gOpenFiles, 0);
         for (int i = 0; i < kMaxSlots; i++) {
             if (atomic_load(&gSlots[i].state) == kSlotReady && gSlots[i].file) {
                 ExtAudioFileDispose(gSlots[i].file);
