@@ -1,0 +1,46 @@
+[1;31m> [1;3;39mMaking all in Tweak…[m
+[1;31m> [1;3;39mMaking all for tweak CallRecorderXS…[m
+[0;31m==> [1;39mPreprocessing Tweak.x…[m
+[0;31m==> [1;39mPreprocessing Tweak.x…[m
+[0;32m==> [1;39mCompiling CRXSCapture.m (arm64e)…[m
+[0;32m==> [1;39mCompiling CRXSCapture.m (arm64)…[m
+[0;32m==> [1;39mCompiling CRXSShared.m (arm64)…[m
+[0;32m==> [1;39mCompiling CRXSBackup.m (arm64)…[m
+[0;32m==> [1;39mCompiling Tweak.x (arm64)…[m
+[0;32m==> [1;39mCompiling CRXSShared.m (arm64e)…[m
+[0;32m==> [1;39mCompiling CRXSBackup.m (arm64e)…[m
+[0;32m==> [1;39mCompiling Tweak.x (arm64e)…[m
+[0;32m==> [1;39mCompiling CRXSController.m (arm64)…[m
+[0;32m==> [1;39mCompiling CRXSController.m (arm64e)…[m
+[0;33m==> [1;39mLinking tweak CallRecorderXS (arm64)…[m
+ld: warning: -multiply_defined is obsolete
+[0;34m==> [1;39mGenerating debug symbols for CallRecorderXS…[m
+[0;34m==> [1;39mStripping CallRecorderXS (arm64)…[m
+[0;33m==> [1;39mLinking tweak CallRecorderXS (arm64e)…[m
+ld: warning: -multiply_defined is obsolete
+[0;34m==> [1;39mGenerating debug symbols for CallRecorderXS…[m
+[0;34m==> [1;39mStripping CallRecorderXS (arm64e)…[m
+[0;34m==> [1;39mMerging tweak CallRecorderXS…[m
+[0;34m==> [1;39mSigning CallRecorderXS…[m
+[1;31m> [1;3;39mMaking all in App…[m
+[1;31m> [1;3;39mMaking all for application CRXSApp…[m
+[0;35m==> [1;39mCopying resource directories into the application wrapper…[m
+[0;32m==> [1;39mCompiling CRXSAppDelegate.m (arm64)…[m
+[0;32m==> [1;39mCompiling main.m (arm64)…[m
+[0;32m==> [1;39mCompiling CRXSSettingsViewController.m (arm64)…[m
+[0;32m==> [1;39mCompiling CRXSAppPickerViewController.m (arm64)…[m
+[0;32m==> [1;39mCompiling CRXSCalendarViewController.m (arm64)…[m
+[0;32m==> [1;39mCompiling CRXSSharedApp.m (arm64)…[m
+[0;32m==> [1;39mCompiling CRXSBackupApp.m (arm64)…[m
+[0;32m==> [1;39mCompiling CRXSPlayerViewController.m (arm64)…[m
+[0;32m==> [1;39mCompiling CRXSListViewController.m (arm64)…[m
+[0;33m==> [1;39mLinking application CRXSApp (arm64)…[m
+ld: warning: -multiply_defined is obsolete
+[0;34m==> [1;39mGenerating debug symbols for CRXSApp…[m
+[0;34m==> [1;39mStripping CRXSApp (arm64)…[m
+[0;34m==> [1;39mSigning CRXSApp…[m
+[1;31m> [1;3;39mMaking stage in Tweak…[m
+[1;31m> [1;3;39mMaking stage for tweak CallRecorderXS…[m
+[1;31m> [1;3;39mMaking stage in App…[m
+[1;31m> [1;3;39mMaking stage for application CRXSApp…[m
+dm.pl: building package `com.htpn.callrecorderxs:iphoneos-arm64' in `./packages/com.htpn.callrecorderxs_1.0.37_iphoneos-arm64.deb'
