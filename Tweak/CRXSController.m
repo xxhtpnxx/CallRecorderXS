@@ -15,6 +15,7 @@
 
 #define kTelephonyBundle @"com.apple.coretelephony"
 #define kOutRate 24000.0
+#define CRXSKindMicValue 0   // = CRXSKindMic trong CRXSCapture.h
 
 #pragma mark - Model
 
@@ -37,6 +38,9 @@
 @property (nonatomic) double tagMs, seconds, rms;
 @property (nonatomic, strong) NSData *env;   // độ to (dB) mỗi 50ms — để nhận ra luồng trùng giọng
 @property (nonatomic) double speechRms;      // độ to trung bình chỉ tính lúc đang nói
+@property (nonatomic, copy) NSString *group; // pid + đối tượng audio + loại: các đoạn của cùng một luồng
+@property (nonatomic, strong) NSArray<CRXSRaw *> *segments; // chỉ dùng cho luồng đã gộp
+@property (nonatomic) double level;          // độ to chung của cả luồng (để tăng âm đều các đoạn)
 @end
 @implementation CRXSRaw @end
 
@@ -458,6 +462,9 @@ static id CRXSValue(id obj, NSString *key) {
             r.path = full;
             r.tagMs = tag;
             r.kind = [[parts.lastObject substringFromIndex:1] intValue];
+            // crxs_<ms>_<pid>_<idx>_s<obj>_k<kind>.caf (mới) hoặc crxs_<ms>_<pid>_<idx>_k<kind>.caf (cũ)
+            NSString *sid = parts.count >= 6 && [parts[parts.count - 2] hasPrefix:@"s"] ? parts[parts.count - 2] : parts[3];
+            r.group = [NSString stringWithFormat:@"%@_%@_k%d", parts[2], sid, r.kind];
             [self analyze:r];
             [out addObject:r];
         }
@@ -540,12 +547,64 @@ static double CRXSEnvCorr(CRXSRaw *a, CRXSRaw *b) {
     return best;
 }
 
-- (NSArray<CRXSRaw *> *)selectStreams:(NSArray<CRXSRaw *> *)all callSeconds:(double)callSec {
+// Gộp các đoạn của cùng một luồng (luồng ngừng >1.5s rồi chạy lại sẽ thành nhiều file)
+- (NSArray<CRXSRaw *> *)mergeGroups:(NSArray<CRXSRaw *> *)all {
+    NSMutableDictionary<NSString *, NSMutableArray *> *byGroup = [NSMutableDictionary dictionary];
+    for (CRXSRaw *r in all) {
+        NSString *g = r.group ?: r.path;
+        if (!byGroup[g]) byGroup[g] = [NSMutableArray array];
+        [byGroup[g] addObject:r];
+    }
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *g in byGroup) {
+        NSArray *segs = [byGroup[g] sortedArrayUsingComparator:^NSComparisonResult(CRXSRaw *a, CRXSRaw *b) {
+            return a.tagMs < b.tagMs ? NSOrderedAscending : (a.tagMs > b.tagMs ? NSOrderedDescending : NSOrderedSame);
+        }];
+        CRXSRaw *m = [CRXSRaw new];
+        CRXSRaw *first = segs.firstObject;
+        m.kind = first.kind; m.group = g; m.tagMs = first.tagMs; m.path = first.path; m.segments = segs;
+        double sq = 0, ssq = 0, sec = 0;
+        // Đường bao dB liền mạch theo thời gian thật; khoảng trống = im lặng
+        NSMutableData *env = [NSMutableData data];
+        for (CRXSRaw *r in segs) {
+            sec += r.seconds; sq += r.rms * r.rms * r.seconds; ssq += r.speechRms * r.speechRms * r.seconds;
+            long at = lround((r.tagMs - m.tagMs) / 50.0);
+            long have = (long)(env.length / sizeof(float));
+            float quiet = -100;
+            for (long i = have; i < at; i++) [env appendBytes:&quiet length:sizeof(float)];
+            long ne = (long)(r.env.length / sizeof(float));
+            const float *e = r.env.bytes;
+            have = (long)(env.length / sizeof(float));
+            float *dst = env.mutableBytes;
+            for (long i = 0; i < ne; i++) {
+                if (at + i < have) dst[at + i] = fmaxf(dst[at + i], e[i]);
+                else { [env appendBytes:&e[i] length:sizeof(float)]; dst = env.mutableBytes; have++; }
+            }
+        }
+        m.seconds = sec;
+        m.rms = sec > 0 ? sqrt(sq / sec) : 0;
+        m.speechRms = sec > 0 ? sqrt(ssq / sec) : 0;
+        m.env = env;
+        for (CRXSRaw *r in segs) r.level = m.speechRms > 0 ? m.speechRms : m.rms;
+        if (segs.count > 1) CRXSLog(@"  gộp %lu đoạn k%d -> %.1fs", (unsigned long)segs.count, m.kind, sec);
+        [out addObject:m];
+    }
+    return out;
+}
+
+static NSArray<CRXSRaw *> *CRXSExpand(NSArray<CRXSRaw *> *groups) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (CRXSRaw *g in groups) [out addObjectsFromArray:g.segments ?: @[g]];
+    return out;
+}
+
+- (NSArray<CRXSRaw *> *)selectStreams:(NSArray<CRXSRaw *> *)raw callSeconds:(double)callSec {
     const double kSilence = 0.0018; // ≈ -55 dBFS
+    NSArray<CRXSRaw *> *all = [self mergeGroups:raw];
     NSMutableArray *audible = [NSMutableArray array];
     for (CRXSRaw *r in all) if (r.seconds >= 1.0 && r.rms > kSilence) [audible addObject:r];
 
-    if (!CRXSPrefBool(CRXSPrefs(), kSmartFilter, YES)) return audible;
+    if (!CRXSPrefBool(CRXSPrefs(), kSmartFilter, YES)) return CRXSExpand(audible);
 
     // Luồng cuộc gọi kéo dài gần suốt cuộc gọi; âm báo, nhạc chuông thì ngắn
     double minLen = callSec >= 6 ? callSec * 0.5 : 0;
@@ -559,14 +618,36 @@ static double CRXSEnvCorr(CRXSRaw *a, CRXSRaw *b) {
         CRXSLog(@"cảnh báo: không có luồng dài >= %.0fs (dài nhất %.1fs)", minLen, maxSec);
     }
 
-    // Xếp hạng: dài + to; ưu tiên nhẹ luồng mic/loa của AU vào-ra
-    NSArray *ranked = [longEnough sortedArrayUsingComparator:^NSComparisonResult(CRXSRaw *x, CRXSRaw *y) {
+    NSComparator byWeight = ^NSComparisonResult(CRXSRaw *x, CRXSRaw *y) {
         double wx = x.seconds * sqrt(x.rms) * (x.kind <= 1 ? 1.3 : 1.0);
         double wy = y.seconds * sqrt(y.rms) * (y.kind <= 1 ? 1.3 : 1.0);
         return wx > wy ? NSOrderedAscending : (wx < wy ? NSOrderedDescending : NSOrderedSame);
-    }];
-    // Lấy tối đa 3 luồng KHÁC GIỌNG nhau: luồng trùng giọng (bản sao, tiếng vọng) bị bỏ
+    };
+
+    // 1) Giọng mình: luồng mic (k0) tốt nhất. Mic có thể ngắt quãng lúc nhấc máy (cuộc gọi đến)
+    //    nên chỉ cần dài >= 20% cuộc gọi, và KHÔNG bao giờ bị loại vì "trùng giọng" với loa.
+    CRXSRaw *mic = nil;
+    for (CRXSRaw *r in [audible sortedArrayUsingComparator:byWeight]) {
+        if (r.kind == CRXSKindMicValue && r.seconds >= MAX(1.0, callSec * 0.2)) { mic = r; break; }
+    }
+
+    NSArray *ranked = [longEnough sortedArrayUsingComparator:byWeight];
     NSMutableArray *keep = [NSMutableArray array];
+    if (mic) {
+        [keep addObject:mic];
+        // 2) Giọng bên kia: luồng không phải mic tốt nhất
+        for (CRXSRaw *r in ranked) {
+            if (r.kind == CRXSKindMicValue) continue;
+            CRXSLog(@"  mic k0 ~ k%d r=%.2f", r.kind, CRXSEnvCorr(mic, r));
+            [keep addObject:r];
+            break;
+        }
+        return CRXSExpand(keep);
+    }
+
+    // Không có luồng mic riêng (vd. cuộc gọi SIM chỉ bắt được qua AudioUnitProcess):
+    // lấy tối đa 2 luồng KHÁC GIỌNG nhau như trước
+    CRXSLog(@"  không có luồng mic k0 dùng được, chọn theo độ khác giọng");
     for (CRXSRaw *r in ranked) {
         BOOL dup = NO;
         for (CRXSRaw *k in keep) {
@@ -576,8 +657,7 @@ static double CRXSEnvCorr(CRXSRaw *a, CRXSRaw *b) {
         if (!dup) [keep addObject:r];
         if (keep.count == 2) break;   // cuộc gọi chỉ có 2 người: thêm luồng nữa dễ gây tiếng rè/vọng
     }
-    if (keep.count) return keep;
-    return longEnough;
+    return CRXSExpand(keep.count ? keep : longEnough);
 }
 
 #pragma mark - Trộn & mã hoá AAC
@@ -740,8 +820,8 @@ static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
     // stereo cần nhiều bit hơn để giữ chất lượng mỗi kênh
     UInt32 bitrate = stereo && quality < 3 ? (UInt32[]){48000, 96000, 192000}[quality] : bitrates[quality];
 
-    NSUInteger n = MIN(streams.count, (NSUInteger)8);
-    CRXSStream st[8];
+    NSUInteger n = MIN(streams.count, (NSUInteger)32);   // mỗi luồng có thể gồm nhiều đoạn
+    CRXSStream st[32];
     memset(st, 0, sizeof(st));
     double minTag = DBL_MAX;
     for (NSUInteger i = 0; i < n; i++) minTag = MIN(minTag, streams[i].tagMs);
@@ -757,8 +837,8 @@ static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
         CRXSMaxQualitySRC(st[i].f);
         st[i].alive = YES;
         st[i].pad = (UInt64)((r.tagMs - minTag) / 1000.0 * rate);
-        st[i].ch = r.kind == 0 ? 0 : (r.kind == 1 ? 1 : (int)(i % 2));   // mic = mình (trái), loa = người kia (phải)
-        double lvl = r.speechRms > 0 ? r.speechRms : r.rms;
+        st[i].ch = r.kind == 0 ? 0 : (r.kind == 1 ? 1 : (int)((r.group ?: r.path).hash % 2));   // các đoạn cùng luồng chung 1 kênh   // mic = mình (trái), loa = người kia (phải)
+        double lvl = r.level > 0 ? r.level : (r.speechRms > 0 ? r.speechRms : r.rms);
         st[i].gain = (boost && lvl > 0) ? fmin(maxGain, fmax(0.5, target / lvl)) : 1.0;   // cho phép hạ bớt giọng quá to
         if (denoise) st[i].nr = CRXSNRCreate();
         st[i].hp = CRXSHighPass(90, rate);

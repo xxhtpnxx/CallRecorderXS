@@ -96,10 +96,13 @@ static BOOL CRXSFormatForUnit(AudioUnit unit, CRXSKind kind, AudioStreamBasicDes
 
 #pragma mark - Slot
 
-static ExtAudioFileRef CRXSOpenFile(int idx, CRXSKind kind, const AudioStreamBasicDescription *client) {
+static ExtAudioFileRef CRXSOpenFile(int idx, void *obj, CRXSKind kind, const AudioStreamBasicDescription *client) {
     if (!gOutDir) return NULL;
-    NSString *name = [NSString stringWithFormat:@"%@%@_%d_%02d_k%d.caf",
-                      CRXS_RAW_PREFIX, gSessionTag, getpid(), idx, (int)kind];
+    // Thời điểm mở file thật (không phải đầu phiên) để canh đúng khi luồng mở muộn / mở lại.
+    // s<id> = định danh đối tượng audio: các đoạn của cùng một luồng được SpringBoard gộp lại.
+    long long nowMs = (long long)([NSDate date].timeIntervalSince1970 * 1000);
+    NSString *name = [NSString stringWithFormat:@"%@%lld_%d_%02d_s%lx_k%d.caf",
+                      CRXS_RAW_PREFIX, nowMs, getpid(), idx, (unsigned long)(uintptr_t)obj, (int)kind];
     NSURL *url = [NSURL fileURLWithPath:[gOutDir stringByAppendingPathComponent:name]];
 
     AudioStreamBasicDescription ff = {0};
@@ -147,7 +150,7 @@ static void CRXSPrepareSlot(int idx, void *obj, CRXSKind kind, const AudioStream
         }
         BOOL aux = (kind == CRXSKindProcess || kind == CRXSKindConverter);
         if (aux && atomic_load(&gOpenFiles) >= kMaxAuxFiles) { atomic_store(&s->state, kSlotIgnored); return; }
-        s->file = CRXSOpenFile(idx, kind, &f);
+        s->file = CRXSOpenFile(idx, obj, kind, &f);
         s->kind = kind;
         atomic_store(&s->lastWrite, mach_absolute_time());
         if (s->file && aux) atomic_fetch_add(&gOpenFiles, 1);
@@ -235,7 +238,11 @@ static void CRXSReapIdle(void) {
         ExtAudioFileDispose(s->file);
         s->file = NULL;
         if (s->kind == CRXSKindProcess || s->kind == CRXSKindConverter) atomic_fetch_sub(&gOpenFiles, 1);
-        CRXSLog(@"đóng luồng ngừng #%02d k%d", i, s->kind);
+        CRXSLog(@"đóng luồng ngừng #%02d k%d (sẽ mở đoạn mới nếu có tiếng lại)", i, s->kind);
+        // Giải phóng slot: nếu luồng chạy lại (vd. mic khởi động lại lúc nhấc máy cuộc gọi đến)
+        // thì mở file đoạn mới thay vì bỏ qua tới hết cuộc gọi. Đặt state trước, key sau.
+        atomic_store(&s->state, kSlotEmpty);
+        atomic_store(&s->key, 0);
     }
 }
 
