@@ -49,12 +49,13 @@ static UIColor *CRXSDirColor(BOOL outgoing) { return outgoing ? UIColor.systemGr
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)rid {
     if ((self = [super initWithStyle:style reuseIdentifier:rid])) {
         const CGFloat fs = CRXSFontScale();
-        const CGFloat A = round(42 * fs);       // cỡ avatar
-        const CGFloat B = round(24 * fs);       // cỡ nút ▶ (to, dễ bấm)
+        const CGFloat A = round(28 * fs);       // cỡ icon cuộc gọi (2/3 bản cũ)
+        const CGFloat B = round(17 * fs);       // cỡ nút ▶
         const CGFloat I = round(17 * fs);       // cỡ icon app
         _avatar = [UIView new];
         _avatar.backgroundColor = UIColor.systemGray2Color;
-        _avatar.layer.cornerRadius = A / 2;
+        _avatar.layer.cornerRadius = round(A * 0.22);   // vuông bo góc
+        _avatar.layer.cornerCurve = kCACornerCurveContinuous;
         _avatarIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"person"
             withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:18 * fs weight:UIImageSymbolWeightRegular]]];
         _avatarIcon.tintColor = UIColor.whiteColor;
@@ -116,8 +117,8 @@ static UIColor *CRXSDirColor(BOOL outgoing) { return outgoing ? UIColor.systemGr
             [_avatarIcon.centerYAnchor constraintEqualToAnchor:_avatar.centerYAnchor],
             [_avatarLetter.centerXAnchor constraintEqualToAnchor:_avatar.centerXAnchor],
             [_avatarLetter.centerYAnchor constraintEqualToAnchor:_avatar.centerYAnchor],
-            [_playBadge.trailingAnchor constraintEqualToAnchor:_avatar.trailingAnchor constant:6],
-            [_playBadge.bottomAnchor constraintEqualToAnchor:_avatar.bottomAnchor constant:6],
+            [_playBadge.trailingAnchor constraintEqualToAnchor:_avatar.trailingAnchor constant:5],
+            [_playBadge.bottomAnchor constraintEqualToAnchor:_avatar.bottomAnchor constant:5],
             [_prog.leadingAnchor constraintEqualToAnchor:_nameL.leadingAnchor],
             [_prog.trailingAnchor constraintEqualToAnchor:g.trailingAnchor],
             [_prog.bottomAnchor constraintEqualToAnchor:cv.bottomAnchor constant:-2],
@@ -128,7 +129,7 @@ static UIColor *CRXSDirColor(BOOL outgoing) { return outgoing ? UIColor.systemGr
             [_playB.topAnchor constraintEqualToAnchor:_avatar.topAnchor constant:-6],
             [_playB.bottomAnchor constraintEqualToAnchor:_avatar.bottomAnchor constant:6],
 
-            [_nameL.leadingAnchor constraintEqualToAnchor:_avatar.trailingAnchor constant:11],
+            [_nameL.leadingAnchor constraintEqualToAnchor:_avatar.trailingAnchor constant:13],
             [_nameL.topAnchor constraintEqualToAnchor:cv.topAnchor constant:7],
             [_nameL.trailingAnchor constraintLessThanOrEqualToAnchor:_metaL.leadingAnchor constant:-8],
             [_metaL.trailingAnchor constraintEqualToAnchor:g.trailingAnchor],
@@ -205,7 +206,7 @@ static UIColor *CRXSDirColor(BOOL outgoing) { return outgoing ? UIColor.systemGr
     self.avatarLetter.hidden = YES; self.avatarIcon.hidden = NO;
     self.avatar.backgroundColor = dirColor;
     self.avatarIcon.image = [UIImage systemImageNamed:outgoing ? @"phone.arrow.up.right.fill" : @"phone.arrow.down.left.fill"
-        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:17 * CRXSFontScale() weight:UIImageSymbolWeightMedium]];
+        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12.5 * CRXSFontScale() weight:UIImageSymbolWeightSemibold]];
 
     // Icon thật của app (Điện thoại, Zalo, Messenger…)
     UIImage *icon = CRXSAppIcon(src);
@@ -582,8 +583,14 @@ void CRXSShareRecord(UIViewController *host, NSDictionary *r, UIView *sourceView
 @property (nonatomic, copy)   NSString *rangeTitle;
 @property (nonatomic, assign) NSInteger dirFilter;            // 0 tất cả, 1 gọi đến, 2 gọi đi
 @property (nonatomic, strong) UISearchBar *searchBar;          // nằm ngay dưới các mục Tất cả | Điện thoại | …
-@property (nonatomic, strong) UIButton *dateBtn;
-@property (nonatomic, strong) UISegmentedControl *dirSeg;
+@property (nonatomic, assign) NSInteger rangeKind;            // 0 không, 1 ngày, 2 tháng, 3 năm, 4 hôm nay
+@property (nonatomic, strong) UIView *divider;                 // kẻ ngăn hàng app với phần dưới
+@property (nonatomic, strong) NSArray<UIButton *> *dirBtns;    // Tất cả | Gọi đi | Gọi đến
+@property (nonatomic, strong) NSArray<UIButton *> *timeBtns;   // Ngày | Tháng | Năm | Hôm nay
+@property (nonatomic, strong) UIButton *selAllBtn;             // chế độ chọn: Chọn tất cả
+@property (nonatomic, strong) UILabel *selCountL;
+@property (nonatomic, strong) UILabel *selHintL;
+@property (nonatomic, strong) NSArray<UIButton *> *selBtns;    // Hôm nay | Hôm qua | 7 ngày qua | Chọn khoảng…
 @property (nonatomic, strong) AVAudioPlayer *player;        // phát nhanh ngay trong danh sách
 @property (nonatomic, copy)   NSString *playingID;
 @property (nonatomic, strong) NSTimer *progTimer;        // nil = mọi ngày
@@ -601,7 +608,9 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
     self.title = @"Ghi âm XS";
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 62;
-    self.tableView.separatorInset = UIEdgeInsetsMake(0, 70, 0, 0);
+    self.tableView.separatorInset = UIEdgeInsetsMake(0, 62, 0, 0);
+    self.tableView.sectionHeaderHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedSectionHeaderHeight = 30;
     self.tableView.sectionHeaderTopPadding = 2;
     self.tableView.allowsMultipleSelectionDuringEditing = YES;
     // reuse id kèm cỡ chữ: đổi cỡ chữ là tạo cell mới đúng kích thước
@@ -699,6 +708,7 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
     self.sectionTitles = titles;
     self.sections = secs;
     [self.tableView reloadData];
+    [self updateSelectionUI];
 }
 
 - (void)updateSearchResultsForSearchController:(UISearchController *)sc { [self applyFilter]; }
@@ -710,34 +720,111 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
 
 #pragma mark - Thanh mục: Tất cả | Điện thoại | Zalo | Messenger | … | ★ | +
 
+// Nút vuông bo góc cùng kiểu với các mục (xám, chữ xanh; chọn thì tô màu)
+static void CRXSStyleSquare(UIButton *b, NSString *title, NSString *symbol, UIColor *iconColor, BOOL on, UIColor *onColor) {
+    double fs = MIN(CRXSFontScale(), 1.25);
+    UIButtonConfiguration *cfg = on ? [UIButtonConfiguration filledButtonConfiguration] : [UIButtonConfiguration grayButtonConfiguration];
+    cfg.cornerStyle = UIButtonConfigurationCornerStyleFixed;
+    cfg.background.cornerRadius = 5;
+    if (on) cfg.baseBackgroundColor = onColor ?: UIColor.systemBlueColor;
+    cfg.baseForegroundColor = on ? UIColor.whiteColor : UIColor.systemBlueColor;
+    cfg.title = title;
+    if (symbol) {
+        UIImage *img = [UIImage systemImageNamed:symbol];
+        if (iconColor && !on) img = [img imageWithTintColor:iconColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+        cfg.image = img;
+    }
+    cfg.imagePadding = 4;
+    cfg.contentInsets = NSDirectionalEdgeInsetsMake(4, 4, 4, 4);
+    cfg.titleLineBreakMode = NSLineBreakByTruncatingTail;
+    cfg.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:12 * fs weight:UIImageSymbolWeightSemibold];
+    cfg.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *a) {
+        NSMutableDictionary *m = [a mutableCopy];
+        m[NSFontAttributeName] = [UIFont systemFontOfSize:13 * fs weight:UIFontWeightSemibold];
+        return m;
+    };
+    b.configuration = cfg;
+    b.titleLabel.adjustsFontSizeToFitWidth = YES;
+}
+
+- (NSArray<UIButton *> *)makeButtons:(NSUInteger)n action:(SEL)sel {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSUInteger i = 0; i < n; i++) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        b.tag = (NSInteger)i;
+        [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
+        [self.headerView addSubview:b];
+        [out addObject:b];
+    }
+    return out;
+}
+
 - (void)buildHeader {
     self.headerView = [UIView new];
     self.chipFlow = [CRXSFlowView new];
     self.chipFlow.spacing = 6;
     self.chipFlow.lineSpacing = 6;
+    [self.headerView addSubview:self.chipFlow];
+
+    self.divider = [UIView new];
+    self.divider.backgroundColor = UIColor.separatorColor;
+    [self.headerView addSubview:self.divider];
+
+    self.dirBtns = [self makeButtons:3 action:@selector(dirTapped:)];
+    self.timeBtns = [self makeButtons:4 action:@selector(timeTapped:)];
 
     self.searchBar = [UISearchBar new];
     self.searchBar.searchBarStyle = UISearchBarStyleMinimal;
     self.searchBar.placeholder = @"Tìm tên, số, ghi chú";
     self.searchBar.delegate = self;
     self.searchBar.returnKeyType = UIReturnKeySearch;
+    self.searchBar.searchTextField.layer.cornerRadius = 6;
+    self.searchBar.searchTextField.clipsToBounds = YES;
+    [self.headerView addSubview:self.searchBar];
 
-    self.dateBtn = [UIButton buttonWithConfiguration:[UIButtonConfiguration grayButtonConfiguration] primaryAction:nil];
-    self.dateBtn.showsMenuAsPrimaryAction = YES;
-
-    self.dirSeg = [[UISegmentedControl alloc] initWithItems:@[@"Tất cả", @"↙ Đến", @"↗ Đi"]];
-    self.dirSeg.selectedSegmentIndex = 0;
-    [self.dirSeg addTarget:self action:@selector(dirChanged:) forControlEvents:UIControlEventValueChanged];
+    // ---- chế độ chọn để xoá ----
+    self.selAllBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.selAllBtn addTarget:self action:@selector(selectAllTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.selCountL = [UILabel new];
+    self.selCountL.textColor = UIColor.secondaryLabelColor;
+    self.selCountL.textAlignment = NSTextAlignmentRight;
+    self.selHintL = [UILabel new];
+    self.selHintL.text = @"Chọn nhanh theo thời gian";
+    self.selHintL.textColor = UIColor.secondaryLabelColor;
+    [self.headerView addSubview:self.selAllBtn];
+    [self.headerView addSubview:self.selCountL];
+    [self.headerView addSubview:self.selHintL];
+    self.selBtns = [self makeButtons:4 action:@selector(quickSelectTapped:)];
 
     self.headerLabel = [UILabel new];
     self.headerLabel.textAlignment = NSTextAlignmentCenter;
     self.headerLabel.textColor = UIColor.secondaryLabelColor;
-    for (UIView *v in @[self.chipFlow, self.searchBar, self.dateBtn, self.dirSeg, self.headerLabel]) [self.headerView addSubview:v];
-    [self rebuildDateButton];
+    [self.headerView addSubview:self.headerLabel];
+    [self refreshFilterButtons];
     self.tableView.tableHeaderView = self.headerView;
 }
 
-// Tính lại chiều cao header khi số mục / độ rộng thay đổi
+- (void)refreshFilterButtons {
+    NSArray *dirTitles = @[@"Tất cả", @"Gọi đi", @"Gọi đến"];
+    NSArray *dirIcons = @[@"list.bullet", @"phone.arrow.up.right", @"phone.arrow.down.left"];
+    NSArray *dirColors = @[UIColor.systemBlueColor, CRXSDirColor(YES), CRXSDirColor(NO)];
+    NSInteger dirIdx = self.dirFilter == 2 ? 1 : (self.dirFilter == 1 ? 2 : 0);
+    for (NSUInteger i = 0; i < 3; i++)
+        CRXSStyleSquare(self.dirBtns[i], dirTitles[i], dirIcons[i], i ? dirColors[i] : nil, (NSInteger)i == dirIdx, UIColor.systemBlueColor);
+
+    NSArray *timeTitles = @[@"Ngày", @"Tháng", @"Năm", @"Hôm nay"];
+    for (NSUInteger i = 0; i < 4; i++) {
+        BOOL on = self.rangeKind == (NSInteger)i + 1;
+        NSString *t = on && i < 3 && self.rangeTitle ? self.rangeTitle : timeTitles[i];
+        CRXSStyleSquare(self.timeBtns[i], t, i < 3 ? @"calendar" : nil, nil, on, UIColor.systemBlueColor);
+    }
+    NSArray *selTitles = @[@"Hôm nay", @"Hôm qua", @"7 ngày qua", @"Chọn khoảng…"];
+    for (NSUInteger i = 0; i < 4; i++)
+        CRXSStyleSquare(self.selBtns[i], selTitles[i], i == 3 ? @"clock.arrow.circlepath" : nil, nil, NO, nil);
+    [self updateSelectionUI];
+}
+
+// Tính lại chiều cao header khi số mục / độ rộng / chế độ thay đổi
 - (void)layoutHeader {
     CGFloat W = self.tableView.bounds.size.width;
     if (W <= 0) return;
@@ -748,22 +835,38 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
     CGFloat fh = [self.chipFlow heightForWidth:inner];
     self.chipFlow.frame = CGRectMake(12, y, inner, fh);
     [self.chipFlow setNeedsLayout];
-    y += fh + 2;
+    y += fh + 4;
+    self.divider.frame = CGRectMake(12, y, inner, 1.0 / UIScreen.mainScreen.scale);
+    y += 9;
 
-    // Ô tìm kiếm ngay dưới các mục (minimal style có lề trong 8pt mỗi bên)
-    self.searchBar.frame = CGRectMake(4, y, W - 8, 44);
-    y += 44 + 2;
+    CGFloat rowH = round(32 * MIN(fs, 1.25)), gap = 6;
+    BOOL edit = self.editing;
+    for (UIView *v in self.dirBtns) v.hidden = edit;
+    for (UIView *v in self.timeBtns) v.hidden = edit;
+    self.searchBar.hidden = edit;
+    for (UIView *v in self.selBtns) v.hidden = !edit;
+    self.selAllBtn.hidden = self.selCountL.hidden = self.selHintL.hidden = !edit;
 
-    // Lọc thời gian (trái) + gọi đến / gọi đi (phải)
-    CGFloat rowH = round(32 * MIN(fs, 1.25));
-    [self.dirSeg setTitleTextAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:13 * MIN(fs, 1.25) weight:UIFontWeightSemibold]}
-                               forState:UIControlStateNormal];
-    CGFloat segW = MIN(200, inner * 0.52);
-    CGFloat btnW = MIN(inner - segW - 8, ceil([self.dateBtn sizeThatFits:CGSizeMake(inner, rowH)].width));
-    self.dateBtn.frame = CGRectMake(12, y, btnW, rowH);
-    self.dirSeg.frame = CGRectMake(W - 12 - segW, y, segW, rowH);
-    y += rowH + 6;
-
+    void (^rowOf)(NSArray<UIButton *> *) = ^(NSArray<UIButton *> *bs) {
+        CGFloat w = (inner - gap * (bs.count - 1)) / bs.count;
+        for (NSUInteger i = 0; i < bs.count; i++) bs[i].frame = CGRectMake(12 + i * (w + gap), y, w, rowH);
+    };
+    if (!edit) {
+        rowOf(self.dirBtns);  y += rowH + gap;
+        rowOf(self.timeBtns); y += rowH + 2;
+        self.searchBar.frame = CGRectMake(4, y, W - 8, 44);
+        y += 44 + 2;
+    } else {
+        CGFloat ah = round(40 * MIN(fs, 1.25));
+        self.selAllBtn.frame = CGRectMake(12, y, inner, ah);
+        self.selCountL.font = [UIFont monospacedDigitSystemFontOfSize:12.5 * MIN(fs, 1.25) weight:UIFontWeightRegular];
+        self.selCountL.frame = CGRectMake(12, y, inner - 12, ah);
+        y += ah + 8;
+        self.selHintL.font = [UIFont systemFontOfSize:12 * MIN(fs, 1.25)];
+        self.selHintL.frame = CGRectMake(14, y, inner, 16);
+        y += 20;
+        rowOf(self.selBtns); y += rowH + 8;
+    }
     CGFloat lh = ceil(self.headerLabel.font.lineHeight) + 4;
     self.headerLabel.frame = CGRectMake(0, y, W, lh);
     CGFloat H = y + lh + 2;
@@ -773,96 +876,48 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
     }
 }
 
-- (void)dirChanged:(UISegmentedControl *)sc {
-    self.dirFilter = sc.selectedSegmentIndex;
-    UIColor *tint = sc.selectedSegmentIndex == 1 ? CRXSDirColor(NO) : sc.selectedSegmentIndex == 2 ? CRXSDirColor(YES) : nil;
-    sc.selectedSegmentTintColor = tint;
-    [sc setTitleTextAttributes:@{NSForegroundColorAttributeName: tint ? UIColor.whiteColor : UIColor.labelColor}
-                      forState:UIControlStateSelected];
+- (void)dirTapped:(UIButton *)b {
+    self.dirFilter = b.tag == 1 ? 2 : (b.tag == 2 ? 1 : 0);   // 1 = gọi đến, 2 = gọi đi
+    [self refreshFilterButtons];
     [self applyFilter];
+}
+
+- (void)timeTapped:(UIButton *)b {
+    NSInteger kind = b.tag + 1;
+    if (self.rangeKind == kind) { [self applyRangeFrom:nil to:nil kind:0 title:nil]; return; }   // bấm lại = bỏ lọc
+    switch (kind) {
+        case 1: [self openCalendar]; break;
+        case 2: [self pickPeriod:NSCalendarUnitMonth]; break;
+        case 3: [self pickPeriod:NSCalendarUnitYear]; break;
+        default: {
+            NSDate *start = nil; NSTimeInterval len = 0;
+            [NSCalendar.currentCalendar rangeOfUnit:NSCalendarUnitDay startDate:&start interval:&len forDate:[NSDate date]];
+            [self applyRangeFrom:start to:[start dateByAddingTimeInterval:len] kind:4 title:@"Hôm nay"];
+        }
+    }
 }
 
 #pragma mark - Lọc thời gian: ngày / tháng / năm
 
-- (void)setRangeFrom:(NSDate *)start to:(NSDate *)end title:(NSString *)title {
-    self.rangeStart = start; self.rangeEnd = end; self.rangeTitle = start ? title : nil;
-    [self rebuildDateButton];
-    [self layoutHeader];
+- (void)applyRangeFrom:(NSDate *)start to:(NSDate *)end kind:(NSInteger)kind title:(NSString *)title {
+    self.rangeStart = start; self.rangeEnd = end;
+    self.rangeKind = start ? kind : 0;
+    self.rangeTitle = start ? title : nil;
+    [self restoreRightItems];
+    [self refreshFilterButtons];
     [self applyFilter];
     if (start && self.sections.count)
         [self.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]
                               atScrollPosition:UITableViewScrollPositionTop animated:YES];
 }
 
-- (void)filterUnit:(NSCalendarUnit)unit containing:(NSDate *)d title:(NSString *)title {
+- (void)filterUnit:(NSCalendarUnit)unit containing:(NSDate *)d {
     NSDate *start = nil; NSTimeInterval len = 0;
     [NSCalendar.currentCalendar rangeOfUnit:unit startDate:&start interval:&len forDate:d];
-    [self setRangeFrom:start to:[start dateByAddingTimeInterval:len] title:title];
-}
-
-- (void)lastDays:(NSInteger)n title:(NSString *)title {
-    NSCalendar *cal = NSCalendar.currentCalendar;
-    NSDate *today = [cal startOfDayForDate:[NSDate date]];
-    NSDate *start = [cal dateByAddingUnit:NSCalendarUnitDay value:-(n - 1) toDate:today options:0];
-    NSDate *end = [cal dateByAddingUnit:NSCalendarUnitDay value:1 toDate:today options:0];
-    [self setRangeFrom:start to:end title:title];
-}
-
-- (void)rebuildDateButton {
-    BOOL on = self.rangeStart != nil;
-    UIButtonConfiguration *cfg = on ? [UIButtonConfiguration filledButtonConfiguration] : [UIButtonConfiguration grayButtonConfiguration];
-    cfg.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-    if (on) cfg.baseBackgroundColor = UIColor.systemOrangeColor;
-    cfg.title = on ? self.rangeTitle : @"Mọi thời gian";
-    cfg.image = [UIImage systemImageNamed:on ? @"calendar.badge.clock" : @"calendar"];
-    cfg.imagePadding = 5;
-    double fs = MIN(CRXSFontScale(), 1.25);
-    cfg.contentInsets = NSDirectionalEdgeInsetsMake(4, 10 * fs, 4, 10 * fs);
-    cfg.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:12 * fs weight:UIImageSymbolWeightSemibold];
-    cfg.titleLineBreakMode = NSLineBreakByTruncatingTail;
-    cfg.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *a) {
-        NSMutableDictionary *m = [a mutableCopy];
-        m[NSFontAttributeName] = [UIFont systemFontOfSize:13.5 * fs weight:UIFontWeightSemibold];
-        return m;
-    };
-    self.dateBtn.configuration = cfg;
-
-    __weak typeof(self) ws = self;
-    NSDate *now = [NSDate date];
-    NSCalendar *cal = NSCalendar.currentCalendar;
-    NSDateFormatter *mf = [NSDateFormatter new]; mf.dateFormat = @"MM/yyyy";
-    NSDateFormatter *yf = [NSDateFormatter new]; yf.dateFormat = @"yyyy";
-    NSDate *lastMonth = [cal dateByAddingUnit:NSCalendarUnitMonth value:-1 toDate:now options:0];
-
-    UIMenu *quick = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
-        [UIAction actionWithTitle:@"Hôm nay" image:nil identifier:nil handler:^(UIAction *a) {
-            [ws filterUnit:NSCalendarUnitDay containing:now title:@"Hôm nay"]; }],
-        [UIAction actionWithTitle:@"Hôm qua" image:nil identifier:nil handler:^(UIAction *a) {
-            [ws filterUnit:NSCalendarUnitDay containing:[cal dateByAddingUnit:NSCalendarUnitDay value:-1 toDate:now options:0] title:@"Hôm qua"]; }],
-        [UIAction actionWithTitle:@"7 ngày qua" image:nil identifier:nil handler:^(UIAction *a) { [ws lastDays:7 title:@"7 ngày qua"]; }],
-        [UIAction actionWithTitle:@"30 ngày qua" image:nil identifier:nil handler:^(UIAction *a) { [ws lastDays:30 title:@"30 ngày qua"]; }],
-    ]];
-    UIMenu *period = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
-        [UIAction actionWithTitle:[NSString stringWithFormat:@"Tháng này (%@)", [mf stringFromDate:now]] image:nil identifier:nil handler:^(UIAction *a) {
-            [ws filterUnit:NSCalendarUnitMonth containing:now title:[NSString stringWithFormat:@"Tháng %@", [mf stringFromDate:now]]]; }],
-        [UIAction actionWithTitle:[NSString stringWithFormat:@"Tháng trước (%@)", [mf stringFromDate:lastMonth]] image:nil identifier:nil handler:^(UIAction *a) {
-            [ws filterUnit:NSCalendarUnitMonth containing:lastMonth title:[NSString stringWithFormat:@"Tháng %@", [mf stringFromDate:lastMonth]]]; }],
-        [UIAction actionWithTitle:[NSString stringWithFormat:@"Năm nay (%@)", [yf stringFromDate:now]] image:nil identifier:nil handler:^(UIAction *a) {
-            [ws filterUnit:NSCalendarUnitYear containing:now title:[NSString stringWithFormat:@"Năm %@", [yf stringFromDate:now]]]; }],
-    ]];
-    UIMenu *pick = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
-        [UIAction actionWithTitle:@"Chọn ngày…" image:[UIImage systemImageNamed:@"calendar"] identifier:nil handler:^(UIAction *a) { [ws openCalendar]; }],
-        [UIAction actionWithTitle:@"Chọn tháng…" image:[UIImage systemImageNamed:@"calendar.day.timeline.left"] identifier:nil handler:^(UIAction *a) { [ws pickPeriod:NSCalendarUnitMonth]; }],
-        [UIAction actionWithTitle:@"Chọn năm…" image:[UIImage systemImageNamed:@"square.stack.3d.up"] identifier:nil handler:^(UIAction *a) { [ws pickPeriod:NSCalendarUnitYear]; }],
-    ]];
-    NSMutableArray *kids = [NSMutableArray arrayWithObjects:quick, period, pick, nil];
-    if (on) {
-        UIAction *clear = [UIAction actionWithTitle:@"Bỏ lọc thời gian" image:[UIImage systemImageNamed:@"xmark.circle"] identifier:nil handler:^(UIAction *a) {
-            [ws setRangeFrom:nil to:nil title:nil]; }];
-        clear.attributes = UIMenuElementAttributesDestructive;
-        [kids addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[clear]]];
-    }
-    self.dateBtn.menu = [UIMenu menuWithTitle:@"Lọc theo thời gian" children:kids];
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.dateFormat = unit == NSCalendarUnitYear ? @"yyyy" : (unit == NSCalendarUnitMonth ? @"MM/yyyy" : @"dd/MM");
+    NSInteger kind = unit == NSCalendarUnitYear ? 3 : (unit == NSCalendarUnitMonth ? 2 : 1);
+    [self applyRangeFrom:start to:[start dateByAddingTimeInterval:len] kind:kind title:[f stringFromDate:start]];
 }
 
 // Danh sách các tháng / năm có bản ghi (kèm số cuộc) để chọn
@@ -884,12 +939,186 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
         NSString *label = [NSString stringWithFormat:@"%@ %@", unit == NSCalendarUnitYear ? @"Năm" : @"Tháng", [f stringFromDate:k]];
         [sh addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@ — %ld cuộc", label, (long)counts[k].integerValue]
                                                style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-            [self filterUnit:unit containing:k title:label];
+            [self filterUnit:unit containing:k];
         }]];
     }
     [sh addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
-    sh.popoverPresentationController.sourceView = self.dateBtn;
+    sh.popoverPresentationController.sourceView = self.timeBtns[unit == NSCalendarUnitYear ? 2 : 1];
     [self presentViewController:sh animated:YES completion:nil];
+}
+
+#pragma mark - Chế độ chọn để xoá
+
+- (NSArray<NSIndexPath *> *)indexPathsWhere:(BOOL (^)(NSDictionary *r))pred {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSUInteger s = 0; s < self.sections.count; s++)
+        for (NSUInteger i = 0; i < self.sections[s].count; i++)
+            if (!pred || pred(self.sections[s][i])) [out addObject:[NSIndexPath indexPathForRow:(NSInteger)i inSection:(NSInteger)s]];
+    return out;
+}
+
+// Chọn các dòng khớp; nếu tất cả đã được chọn thì bỏ chọn (bấm lần 2 để huỷ)
+- (void)toggleSelect:(NSArray<NSIndexPath *> *)ips {
+    if (!ips.count) return;
+    NSSet *selected = [NSSet setWithArray:self.tableView.indexPathsForSelectedRows ?: @[]];
+    BOOL allOn = YES;
+    for (NSIndexPath *ip in ips) if (![selected containsObject:ip]) { allOn = NO; break; }
+    for (NSIndexPath *ip in ips) {
+        if (allOn) [self.tableView deselectRowAtIndexPath:ip animated:NO];
+        else [self.tableView selectRowAtIndexPath:ip animated:NO scrollPosition:UITableViewScrollPositionNone];
+    }
+    [self updateSelectionUI];
+}
+
+- (void)selectAllTapped { [self toggleSelect:[self indexPathsWhere:nil]]; }
+
+- (void)quickSelectTapped:(UIButton *)b {
+    NSCalendar *cal = NSCalendar.currentCalendar;
+    if (b.tag == 3) { [self pickOlderThan]; return; }
+    NSDate *today = [cal startOfDayForDate:[NSDate date]];
+    NSDate *from = b.tag == 1 ? [cal dateByAddingUnit:NSCalendarUnitDay value:-1 toDate:today options:0]
+                 : b.tag == 2 ? [cal dateByAddingUnit:NSCalendarUnitDay value:-6 toDate:today options:0] : today;
+    NSDate *to = b.tag == 1 ? today : [cal dateByAddingUnit:NSCalendarUnitDay value:1 toDate:today options:0];
+    [self toggleSelect:[self indexPathsWhere:^BOOL(NSDictionary *r) {
+        NSDate *d = r[rDate];
+        return [d compare:from] != NSOrderedAscending && [d compare:to] == NSOrderedAscending;
+    }]];
+}
+
+// Bảng chọn "cũ hơn N ngày": mốc 30 ngày một, đến 720 ngày (2 năm), kèm số bản ghi
+- (void)pickOlderThan {
+    NSCalendar *cal = NSCalendar.currentCalendar;
+    NSDate *today = [cal startOfDayForDate:[NSDate date]];
+    NSArray *ips = [self indexPathsWhere:nil];
+    UIViewController *vc = [UIViewController new];
+    vc.view.backgroundColor = UIColor.secondarySystemBackgroundColor;
+    UILabel *title = [UILabel new];
+    title.text = @"Chọn bản ghi cũ hơn…";
+    title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    UILabel *hint = [UILabel new];
+    hint.text = @"Chạm một mốc để chọn mọi bản ghi cũ hơn mốc đó";
+    hint.font = [UIFont systemFontOfSize:13];
+    hint.textColor = UIColor.secondaryLabelColor;
+    hint.numberOfLines = 0;
+    UIStackView *st = [[UIStackView alloc] initWithArrangedSubviews:@[title, hint]];
+    st.axis = UILayoutConstraintAxisVertical;
+    st.spacing = 6;
+    __weak typeof(self) ws = self;
+    __weak UIViewController *wvc = vc;
+    for (int y = 0; y < 2; y++) {
+        UILabel *yl = [UILabel new];
+        yl.text = y ? @"Năm thứ 2" : @"Năm đầu";
+        yl.font = [UIFont systemFontOfSize:12];
+        yl.textColor = UIColor.secondaryLabelColor;
+        [st addArrangedSubview:yl];
+        [st setCustomSpacing:4 afterView:yl];
+        for (int row = 0; row < 3; row++) {
+            UIStackView *line = [UIStackView new];
+            line.distribution = UIStackViewDistributionFillEqually;
+            line.spacing = 6;
+            for (int col = 0; col < 4; col++) {
+                NSInteger days = (y * 12 + row * 4 + col + 1) * 30;
+                NSDate *cut = [cal dateByAddingUnit:NSCalendarUnitDay value:-days toDate:today options:0];
+                NSMutableArray *hit = [NSMutableArray array];
+                for (NSIndexPath *ip in ips)
+                    if ([self.sections[ip.section][ip.row][rDate] compare:cut] == NSOrderedAscending) [hit addObject:ip];
+                UIButtonConfiguration *c = [UIButtonConfiguration grayButtonConfiguration];
+                c.cornerStyle = UIButtonConfigurationCornerStyleFixed;
+                c.background.cornerRadius = 5;
+                c.title = [NSString stringWithFormat:@"%ld ngày", (long)days];
+                c.subtitle = [NSString stringWithFormat:@"%lu bản", (unsigned long)hit.count];
+                c.titleAlignment = UIButtonConfigurationTitleAlignmentCenter;
+                c.contentInsets = NSDirectionalEdgeInsetsMake(6, 2, 6, 2);
+                c.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *a) {
+                    NSMutableDictionary *m = [a mutableCopy]; m[NSFontAttributeName] = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]; return m;
+                };
+                c.subtitleTextAttributesTransformer = ^NSDictionary *(NSDictionary *a) {
+                    NSMutableDictionary *m = [a mutableCopy]; m[NSFontAttributeName] = [UIFont systemFontOfSize:11];
+                    m[NSForegroundColorAttributeName] = UIColor.secondaryLabelColor; return m;
+                };
+                UIButton *b = [UIButton buttonWithConfiguration:c primaryAction:[UIAction actionWithHandler:^(UIAction *a) {
+                    [wvc dismissViewControllerAnimated:YES completion:^{
+                        for (NSIndexPath *ip in [ws.tableView indexPathsForSelectedRows] ?: @[]) [ws.tableView deselectRowAtIndexPath:ip animated:NO];
+                        for (NSIndexPath *ip in hit) [ws.tableView selectRowAtIndexPath:ip animated:NO scrollPosition:UITableViewScrollPositionNone];
+                        [ws updateSelectionUI];
+                    }];
+                }]];
+                b.enabled = hit.count > 0;
+                [line addArrangedSubview:b];
+            }
+            [st addArrangedSubview:line];
+        }
+    }
+    UIScrollView *sv = [UIScrollView new];
+    st.translatesAutoresizingMaskIntoConstraints = NO;
+    sv.translatesAutoresizingMaskIntoConstraints = NO;
+    [sv addSubview:st];
+    [vc.view addSubview:sv];
+    UILayoutGuide *g = vc.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [sv.topAnchor constraintEqualToAnchor:g.topAnchor constant:8], [sv.bottomAnchor constraintEqualToAnchor:g.bottomAnchor],
+        [sv.leadingAnchor constraintEqualToAnchor:g.leadingAnchor], [sv.trailingAnchor constraintEqualToAnchor:g.trailingAnchor],
+        [st.topAnchor constraintEqualToAnchor:sv.contentLayoutGuide.topAnchor constant:12],
+        [st.bottomAnchor constraintEqualToAnchor:sv.contentLayoutGuide.bottomAnchor constant:-12],
+        [st.leadingAnchor constraintEqualToAnchor:sv.frameLayoutGuide.leadingAnchor constant:14],
+        [st.trailingAnchor constraintEqualToAnchor:sv.frameLayoutGuide.trailingAnchor constant:-14]]];
+    vc.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.mediumDetent,
+                                                UISheetPresentationControllerDetent.largeDetent];
+    vc.sheetPresentationController.prefersGrabberVisible = YES;
+    [self presentViewController:vc animated:YES completion:nil];
+}
+
+- (void)updateSelectionUI {
+    if (!self.selAllBtn) return;
+    NSUInteger total = 0;
+    for (NSArray *sec in self.sections) total += sec.count;
+    NSUInteger n = self.tableView.indexPathsForSelectedRows.count;
+    BOOL all = total > 0 && n == total;
+    double fs = MIN(CRXSFontScale(), 1.25);
+    UIButtonConfiguration *cfg = [UIButtonConfiguration grayButtonConfiguration];
+    cfg.cornerStyle = UIButtonConfigurationCornerStyleFixed;
+    cfg.background.cornerRadius = 6;
+    cfg.baseForegroundColor = UIColor.labelColor;
+    cfg.title = @"Chọn tất cả";
+    cfg.image = [UIImage systemImageNamed:all ? @"checkmark.circle.fill" : @"circle"];
+    cfg.imageColorTransformer = ^UIColor *(UIColor *c) { return all ? UIColor.systemRedColor : UIColor.systemGrayColor; };
+    cfg.imagePadding = 10;
+    cfg.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:19 * fs];
+    cfg.contentInsets = NSDirectionalEdgeInsetsMake(0, 10, 0, 10);
+    cfg.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *a) {
+        NSMutableDictionary *m = [a mutableCopy]; m[NSFontAttributeName] = [UIFont systemFontOfSize:15 * fs weight:UIFontWeightSemibold]; return m;
+    };
+    self.selAllBtn.configuration = cfg;
+    self.selAllBtn.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+    self.selCountL.text = [NSString stringWithFormat:@"%lu / %lu đã chọn", (unsigned long)n, (unsigned long)total];
+    if (self.editing) self.navigationItem.rightBarButtonItem.title = n ? [NSString stringWithFormat:@"Xoá (%lu)", (unsigned long)n] : @"Xoá";
+    // dấu chọn cả ngày ở tiêu đề
+    for (NSInteger s = 0; s < (NSInteger)self.sections.count; s++) {
+        UIButton *hb = (UIButton *)[[self.tableView headerViewForSection:s] viewWithTag:9000];
+        if (hb) [self styleSectionCheck:hb section:s];
+    }
+}
+
+- (BOOL)sectionFullySelected:(NSInteger)s {
+    NSArray *sel = self.tableView.indexPathsForSelectedRows;
+    NSUInteger n = 0;
+    for (NSIndexPath *ip in sel) if (ip.section == s) n++;
+    return n > 0 && n == self.sections[s].count;
+}
+
+- (void)styleSectionCheck:(UIButton *)b section:(NSInteger)s {
+    BOOL on = [self sectionFullySelected:s];
+    [b setImage:[UIImage systemImageNamed:on ? @"checkmark.circle.fill" : @"circle"
+                        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19]] forState:UIControlStateNormal];
+    b.tintColor = on ? UIColor.systemRedColor : UIColor.systemGrayColor;
+}
+
+- (void)sectionCheckTapped:(UIButton *)b {
+    NSInteger s = b.superview.tag;
+    if (s < 0 || s >= (NSInteger)self.sections.count) return;
+    NSMutableArray *ips = [NSMutableArray array];
+    for (NSUInteger i = 0; i < self.sections[s].count; i++) [ips addObject:[NSIndexPath indexPathForRow:(NSInteger)i inSection:s]];
+    [self toggleSelect:ips];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -900,7 +1129,8 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
 - (UIButton *)chip:(NSString *)title key:(NSString *)key icon:(UIImage *)icon {
     UIButtonConfiguration *cfg = [key isEqualToString:self.filterKey]
         ? [UIButtonConfiguration filledButtonConfiguration] : [UIButtonConfiguration grayButtonConfiguration];
-    cfg.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    cfg.cornerStyle = UIButtonConfigurationCornerStyleFixed;
+    cfg.background.cornerRadius = 5;
     cfg.title = title;
     cfg.image = icon;
     double fs = CRXSFontScale();
@@ -1006,7 +1236,10 @@ static UIImage *CRXSChipIcon(UIImage *img) {
 - (void)restoreRightItems {
     UIBarButtonItem *gear = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"gearshape.fill"]
                                                              style:UIBarButtonItemStylePlain target:self action:@selector(openSettings)];
-    self.navigationItem.rightBarButtonItems = @[gear];
+    UIBarButtonItem *calB = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:self.rangeStart ? @"calendar.badge.clock" : @"calendar"]
+                                                             style:UIBarButtonItemStylePlain target:self action:@selector(openCalendar)];
+    calB.tintColor = self.rangeStart ? UIColor.systemOrangeColor : nil;
+    if (!self.editing) self.navigationItem.rightBarButtonItems = @[gear, calB];
 }
 
 // Bản ghi của mục đang chọn (chưa lọc ngày) để lịch đếm đúng
@@ -1027,10 +1260,8 @@ static UIImage *CRXSChipIcon(UIImage *img) {
     c.selected = (span > 0 && span <= 90000) ? self.rangeStart : nil;   // chỉ đánh dấu khi đang lọc đúng 1 ngày
     __weak typeof(self) ws = self;
     c.onPick = ^(NSDate *day) {
-        if (!day) { [ws setRangeFrom:nil to:nil title:nil]; return; }
-        NSDateFormatter *df = [NSDateFormatter new];
-        df.dateFormat = @"dd/MM/yyyy";
-        [ws filterUnit:NSCalendarUnitDay containing:day title:[df stringFromDate:day]];
+        if (!day) { [ws applyRangeFrom:nil to:nil kind:0 title:nil]; return; }
+        [ws filterUnit:NSCalendarUnitDay containing:day];
     };
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:c];
     nav.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.mediumDetent,
@@ -1052,17 +1283,31 @@ static UIImage *CRXSChipIcon(UIImage *img) {
         UIBarButtonItem *del = [[UIBarButtonItem alloc] initWithTitle:@"Xoá" style:UIBarButtonItemStylePlain
                                                                target:self action:@selector(deleteSelected)];
         del.tintColor = UIColor.systemRedColor;
-        self.navigationItem.rightBarButtonItem = del;
+        self.navigationItem.rightBarButtonItems = @[del];
     } else {
         [self restoreRightItems];
     }
+    [self.searchBar resignFirstResponder];
+    [self.tableView reloadData];          // hiện/ẩn dấu chọn cả ngày ở tiêu đề
+    [self layoutHeader];
+    [self updateSelectionUI];
 }
 
 - (void)deleteSelected {
     NSMutableArray *rs = [NSMutableArray array];
     for (NSIndexPath *ip in self.tableView.indexPathsForSelectedRows) [rs addObject:self.sections[ip.section][ip.row]];
-    [self deleteRecords:rs];
-    [self setEditing:NO animated:YES];
+    if (!rs.count) return;
+    unsigned long long bytes = 0;
+    for (NSDictionary *r in rs) bytes += [r[rSize] unsignedLongLongValue];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Xoá %lu bản ghi?", (unsigned long)rs.count]
+        message:[NSString stringWithFormat:@"Giải phóng %@. Không thể hoàn tác.", CRXSFormatSize(bytes)]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Xoá" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
+        [self deleteRecords:rs];
+        [self setEditing:NO animated:YES];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
 }
 
 - (void)deleteRecords:(NSArray<NSDictionary *> *)rs {
@@ -1089,6 +1334,33 @@ static UIImage *CRXSChipIcon(UIImage *img) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return self.sections.count; }
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return self.sections[s].count; }
 - (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s { return self.sectionTitles[s]; }
+
+- (UIView *)tableView:(UITableView *)tv viewForHeaderInSection:(NSInteger)s {
+    UITableViewHeaderFooterView *h = [tv dequeueReusableHeaderFooterViewWithIdentifier:@"sec"] ?:
+                                     [[UITableViewHeaderFooterView alloc] initWithReuseIdentifier:@"sec"];
+    UIListContentConfiguration *c = [UIListContentConfiguration groupedHeaderConfiguration];
+    c.text = self.sectionTitles[s];
+    c.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(6, self.editing ? 40 : 16, 4, 16);
+    h.contentConfiguration = c;
+    UIButton *b = (UIButton *)[h.contentView viewWithTag:9000];
+    if (!b) {
+        b = [UIButton buttonWithType:UIButtonTypeSystem];
+        b.tag = 9000;
+        b.frame = CGRectMake(6, 0, 34, 30);
+        b.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+        [b addTarget:self action:@selector(sectionCheckTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [h.contentView addSubview:b];
+    }
+    h.contentView.tag = s;
+    b.hidden = !self.editing;
+    b.center = CGPointMake(b.center.x, MAX(15, h.contentView.bounds.size.height / 2));
+    [self styleSectionCheck:b section:s];
+    return h;
+}
+
+- (void)tableView:(UITableView *)tv didDeselectRowAtIndexPath:(NSIndexPath *)ip {
+    if (self.editing) [self updateSelectionUI];
+}
 
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
     NSString *rid = [NSString stringWithFormat:@"r%.2f", CRXSFontScale()];
@@ -1208,7 +1480,7 @@ static UIImage *CRXSChipIcon(UIImage *img) {
 }
 
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
-    if (self.editing) return;
+    if (self.editing) { [self updateSelectionUI]; return; }
     [tv deselectRowAtIndexPath:ip animated:YES];
     CRXSPlayerViewController *p = [CRXSPlayerViewController new];
     p.record = self.sections[ip.section][ip.row];
