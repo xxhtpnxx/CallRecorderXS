@@ -132,21 +132,28 @@
     self.recIslandMode = hasIsland && CRXSPrefInt(CRXSPrefs(), kRecBadgeStyle, 0) == 0;
 
     if (self.recIslandMode) {
-        // Khối đen nối liền cạnh phải Dynamic Island (đảo rộng 126pt, cao 37.33pt, cách đỉnh 11.33pt)
+        // Khối đen ôm cân 2 bên Dynamic Island (đảo 126 x 37.33pt, cách đỉnh 11.33pt, nằm giữa màn hình):
+        // giờ ghi chạy từng giây bên trái, chấm đỏ nhấp nháy bên phải.
         const CGFloat islandW = 126, islandH = 37.33, islandY = 11.33;
-        CGFloat islandRight = W / 2 + islandW / 2;
-        CGFloat ext = 50;                                       // phần nhô ra ngoài đảo
-        pill.frame = CGRectMake(islandRight - 30, islandY, 30 + ext, islandH);
+        l.font = [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightSemibold];
+        l.textColor = [UIColor colorWithRed:1 green:0.27 blue:0.23 alpha:1];
+        l.textAlignment = NSTextAlignmentCenter;
+        l.text = @"00:00";
+        [l sizeToFit];
+        CGFloat labelW = ceil(l.bounds.size.width);
+        l.adjustsFontSizeToFitWidth = YES;                      // "1:02:03" (> 1 giờ) tự thu nhỏ cho vừa
+        l.minimumScaleFactor = 0.7;
+        CGFloat ext = MAX(40, labelW + 14);                      // phần nhô ra mỗi bên (bằng nhau), gọn để không đè giờ/sóng
+        CGFloat pw = islandW + 2 * ext;
+        pill.frame = CGRectMake(round((W - pw) / 2), islandY, pw, islandH);
         pill.backgroundColor = UIColor.blackColor;              // trùng màu đảo -> nhìn liền một khối
         pill.layer.cornerRadius = islandH / 2;
-        dot.layer.cornerRadius = 4;
-        l.font = [UIFont systemFontOfSize:11 weight:UIFontWeightHeavy];
-        l.text = @"REC";
-        [l sizeToFit];
-        // toạ độ của dot/l tính trong pill
-        CGFloat x0 = islandRight - pill.frame.origin.x + 5;
-        dot.frame = CGRectMake(x0, (islandH - 8) / 2, 8, 8);
-        l.frame = CGRectMake(x0 + 11, (islandH - l.bounds.size.height) / 2, l.bounds.size.width, l.bounds.size.height);
+        pill.layer.cornerCurve = kCACornerCurveContinuous;
+        dot.layer.cornerRadius = 5;
+        // Bên trái: giờ ghi chạy từng giây; bên phải: chấm đỏ (lùi vào 4pt khỏi bo góc)
+        l.frame = CGRectMake((ext - labelW) / 2 + 4, (islandH - l.bounds.size.height) / 2,
+                             labelW, l.bounds.size.height);
+        dot.frame = CGRectMake(ext + islandW + (ext - 10) / 2 - 4, (islandH - 10) / 2, 10, 10);
     } else {
         // Kiểu cũ: viên thuốc nhỏ dưới đảo / thanh trạng thái, có đồng hồ
         pill.backgroundColor = [UIColor colorWithWhite:0 alpha:0.72];
@@ -169,8 +176,10 @@
     self.recTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) {
         double sec = ([NSDate date].timeIntervalSince1970 * 1000 - ws.recStartMs) / 1000.0;
         int s = MAX(0, (int)sec);
-        if (!ws.recIslandMode)
-            ws.recLabel.text = s >= 3600 ? [NSString stringWithFormat:@"REC %d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60]
+        ws.recLabel.text = ws.recIslandMode
+            ? (s >= 3600 ? [NSString stringWithFormat:@"%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60]
+                         : [NSString stringWithFormat:@"%02d:%02d", s / 60, s % 60])
+            : s >= 3600 ? [NSString stringWithFormat:@"REC %d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60]
                                          : [NSString stringWithFormat:@"REC %02d:%02d", s / 60, s % 60];
         ws.recDot.alpha = ws.recDot.alpha > 0.5 ? 0.25 : 1.0;   // nhấp nháy
     }];
