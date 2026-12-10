@@ -41,6 +41,9 @@ NSString *CRXSFormatSize(unsigned long long b) {
 - (void)setActive:(BOOL)active current:(double)cur total:(double)total;
 @end
 
+// Màu hướng cuộc gọi (dùng chung cho ô, bộ lọc)
+static UIColor *CRXSDirColor(BOOL outgoing) { return outgoing ? UIColor.systemGreenColor : UIColor.systemBlueColor; }
+
 @implementation CRXSRecordCell
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)rid {
@@ -174,9 +177,17 @@ NSString *CRXSFormatSize(unsigned long long b) {
     NSString *srcName = CRXSSourceNameIn(sources, src);
 
     self.nameL.text = !nameIsNumber ? name : (number.length ? number : ([src isEqualToString:@"telephony"] ? @"Không rõ số" : srcName));
-    NSString *arrow = [r[rOutgoing] boolValue] ? @"→" : @"←";
+    BOOL outgoing = [r[rOutgoing] boolValue];
+    UIColor *dirColor = CRXSDirColor(outgoing);
     BOOL showNumberBelow = number.length && !nameIsNumber;
-    self.subL.text = [arrow stringByAppendingString:showNumberBelow ? number : srcName];
+    // Mũi tên + chữ "Đi"/"Đến" có màu: xanh lá = gọi đi, xanh dương = gọi đến
+    NSMutableAttributedString *sub = [[NSMutableAttributedString alloc]
+        initWithString:outgoing ? @"↗ Đi · " : @"↙ Đến · "
+            attributes:@{NSForegroundColorAttributeName: dirColor,
+                         NSFontAttributeName: [UIFont systemFontOfSize:self.subL.font.pointSize weight:UIFontWeightSemibold]}];
+    [sub appendAttributedString:[[NSAttributedString alloc] initWithString:showNumberBelow ? number : srcName
+        attributes:@{NSForegroundColorAttributeName: UIColor.secondaryLabelColor, NSFontAttributeName: self.subL.font}]];
+    self.subL.attributedText = sub;
 
     self.metaNormal = [NSString stringWithFormat:@"%@ - %@", CRXSFormatDuration([r[rDuration] doubleValue]),
                        CRXSFormatSize([r[rSize] unsignedLongLongValue])];
@@ -190,9 +201,11 @@ NSString *CRXSFormatSize(unsigned long long b) {
     self.timeL.text = [NSCalendar.currentCalendar isDateInToday:d] ? [tf stringFromDate:d] : [df stringFromDate:d];
     self.star.hidden = ![r[rStarred] boolValue];
 
-    // Avatar cố định: hình người trên nền xám
+    // Avatar theo hướng cuộc gọi: gọi đi nền xanh lá, gọi đến nền xanh dương
     self.avatarLetter.hidden = YES; self.avatarIcon.hidden = NO;
-    self.avatar.backgroundColor = UIColor.systemGray2Color;
+    self.avatar.backgroundColor = dirColor;
+    self.avatarIcon.image = [UIImage systemImageNamed:outgoing ? @"phone.arrow.up.right.fill" : @"phone.arrow.down.left.fill"
+        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:17 * CRXSFontScale() weight:UIImageSymbolWeightMedium]];
 
     // Icon thật của app (Điện thoại, Zalo, Messenger…)
     UIImage *icon = CRXSAppIcon(src);
@@ -555,7 +568,7 @@ void CRXSShareRecord(UIViewController *host, NSDictionary *r, UIView *sourceView
 
 #pragma mark - List
 
-@interface CRXSListViewController () <UISearchResultsUpdating, AVAudioPlayerDelegate>
+@interface CRXSListViewController () <UISearchResultsUpdating, UISearchBarDelegate, AVAudioPlayerDelegate>
 @property (nonatomic, strong) NSMutableArray<NSMutableDictionary *> *all;
 @property (nonatomic, strong) NSArray<NSString *> *sectionTitles;
 @property (nonatomic, strong) NSArray<NSArray<NSMutableDictionary *> *> *sections;
@@ -565,7 +578,12 @@ void CRXSShareRecord(UIViewController *host, NSDictionary *r, UIView *sourceView
 @property (nonatomic, copy)   NSString *filterKey;     // "all", "star" hoặc id nguồn
 @property (nonatomic, strong) CRXSFlowView *chipFlow;
 @property (nonatomic, strong) UIView *headerView;
-@property (nonatomic, strong) NSDate *dayFilter;
+@property (nonatomic, strong) NSDate *rangeStart, *rangeEnd;   // lọc thời gian [start, end); nil = mọi ngày
+@property (nonatomic, copy)   NSString *rangeTitle;
+@property (nonatomic, assign) NSInteger dirFilter;            // 0 tất cả, 1 gọi đến, 2 gọi đi
+@property (nonatomic, strong) UISearchBar *searchBar;          // nằm ngay dưới các mục Tất cả | Điện thoại | …
+@property (nonatomic, strong) UIButton *dateBtn;
+@property (nonatomic, strong) UISegmentedControl *dirSeg;
 @property (nonatomic, strong) AVAudioPlayer *player;        // phát nhanh ngay trong danh sách
 @property (nonatomic, copy)   NSString *playingID;
 @property (nonatomic, strong) NSTimer *progTimer;        // nil = mọi ngày
@@ -591,12 +609,7 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
     self.navigationItem.leftBarButtonItem = self.editButtonItem;
     [self restoreRightItems];
 
-    self.search = [[UISearchController alloc] initWithSearchResultsController:nil];
-    self.search.searchResultsUpdater = self;
-    self.search.obscuresBackgroundDuringPresentation = NO;
-    self.search.searchBar.placeholder = @"Tìm tên, số, ghi chú";
-    self.navigationItem.searchController = self.search;
-    self.navigationItem.hidesSearchBarWhenScrolling = NO;
+    self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
 
     self.filterKey = @"all";
     [self buildHeader];
@@ -636,9 +649,9 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
 }
 
 - (void)applyFilter {
-    NSString *q = [self.search.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].lowercaseString;
+    NSString *q = [self.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].lowercaseString;
     NSString *fk = self.filterKey;
-    unsigned long long total = 0; NSUInteger count = 0;
+    unsigned long long total = 0; NSUInteger count = 0, nIn = 0, nOut = 0;
     NSString *qDigits = CRXSDigits(q);
 
     NSCalendar *cal = NSCalendar.currentCalendar;
@@ -658,8 +671,12 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
                        (qDigits.length >= 3 && [CRXSDigits(r[rNumber]) containsString:qDigits]);
             if (!hit) continue;
         }
-        NSDate *day = [cal startOfDayForDate:r[rDate]];
-        if (self.dayFilter && ![day isEqualToDate:self.dayFilter]) continue;
+        if (self.dirFilter == 1 && [r[rOutgoing] boolValue]) continue;
+        if (self.dirFilter == 2 && ![r[rOutgoing] boolValue]) continue;
+        NSDate *when = r[rDate];
+        if (self.rangeStart && ([when compare:self.rangeStart] == NSOrderedAscending ||
+                                [when compare:self.rangeEnd] != NSOrderedAscending)) continue;
+        NSDate *day = [cal startOfDayForDate:when];
         if (!curDay || ![day isEqualToDate:curDay]) {
             curDay = day;
             NSString *t = [cal isDateInToday:day] ? @"Hôm nay" : [cal isDateInYesterday:day] ? @"Hôm qua" : [df stringFromDate:day];
@@ -668,15 +685,28 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
         }
         [secs.lastObject addObject:r];
         total += [r[rSize] unsignedLongLongValue]; count++;
+        if ([r[rOutgoing] boolValue]) nOut++; else nIn++;
     }
-    self.headerLabel.text = [NSString stringWithFormat:@"%lu bản ghi - %@", (unsigned long)count, CRXSFormatSize(total)];
-    if (self.dayFilter && count == 0) self.headerLabel.text = @"Ngày này không có bản ghi";
+    NSMutableAttributedString *ht = [[NSMutableAttributedString alloc]
+        initWithString:[NSString stringWithFormat:@"%lu bản ghi - %@  ", (unsigned long)count, CRXSFormatSize(total)]];
+    [ht appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"↙ %lu đến", (unsigned long)nIn]
+        attributes:@{NSForegroundColorAttributeName: CRXSDirColor(NO)}]];
+    [ht appendAttributedString:[[NSAttributedString alloc] initWithString:@"  "]];
+    [ht appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"↗ %lu đi", (unsigned long)nOut]
+        attributes:@{NSForegroundColorAttributeName: CRXSDirColor(YES)}]];
+    self.headerLabel.attributedText = ht;
+    if (count == 0 && (self.rangeStart || self.dirFilter || q.length)) self.headerLabel.text = @"Không có bản ghi phù hợp";
     self.sectionTitles = titles;
     self.sections = secs;
     [self.tableView reloadData];
 }
 
 - (void)updateSearchResultsForSearchController:(UISearchController *)sc { [self applyFilter]; }
+- (void)searchBar:(UISearchBar *)sb textDidChange:(NSString *)t { [self applyFilter]; }
+- (void)searchBarSearchButtonClicked:(UISearchBar *)sb { [sb resignFirstResponder]; }
+- (void)searchBarTextDidBeginEditing:(UISearchBar *)sb { [sb setShowsCancelButton:YES animated:YES]; }
+- (void)searchBarTextDidEndEditing:(UISearchBar *)sb { [sb setShowsCancelButton:NO animated:YES]; }
+- (void)searchBarCancelButtonClicked:(UISearchBar *)sb { sb.text = @""; [sb resignFirstResponder]; [self applyFilter]; }
 
 #pragma mark - Thanh mục: Tất cả | Điện thoại | Zalo | Messenger | … | ★ | +
 
@@ -685,11 +715,25 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
     self.chipFlow = [CRXSFlowView new];
     self.chipFlow.spacing = 6;
     self.chipFlow.lineSpacing = 6;
+
+    self.searchBar = [UISearchBar new];
+    self.searchBar.searchBarStyle = UISearchBarStyleMinimal;
+    self.searchBar.placeholder = @"Tìm tên, số, ghi chú";
+    self.searchBar.delegate = self;
+    self.searchBar.returnKeyType = UIReturnKeySearch;
+
+    self.dateBtn = [UIButton buttonWithConfiguration:[UIButtonConfiguration grayButtonConfiguration] primaryAction:nil];
+    self.dateBtn.showsMenuAsPrimaryAction = YES;
+
+    self.dirSeg = [[UISegmentedControl alloc] initWithItems:@[@"Tất cả", @"↙ Đến", @"↗ Đi"]];
+    self.dirSeg.selectedSegmentIndex = 0;
+    [self.dirSeg addTarget:self action:@selector(dirChanged:) forControlEvents:UIControlEventValueChanged];
+
     self.headerLabel = [UILabel new];
     self.headerLabel.textAlignment = NSTextAlignmentCenter;
     self.headerLabel.textColor = UIColor.secondaryLabelColor;
-    [self.headerView addSubview:self.chipFlow];
-    [self.headerView addSubview:self.headerLabel];
+    for (UIView *v in @[self.chipFlow, self.searchBar, self.dateBtn, self.dirSeg, self.headerLabel]) [self.headerView addSubview:v];
+    [self rebuildDateButton];
     self.tableView.tableHeaderView = self.headerView;
 }
 
@@ -700,16 +744,152 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
     double fs = CRXSFontScale();
     self.headerLabel.font = [UIFont systemFontOfSize:13 * fs weight:UIFontWeightMedium];
     CGFloat inner = W - 24;
+    CGFloat y = 6;
     CGFloat fh = [self.chipFlow heightForWidth:inner];
-    self.chipFlow.frame = CGRectMake(12, 6, inner, fh);
+    self.chipFlow.frame = CGRectMake(12, y, inner, fh);
     [self.chipFlow setNeedsLayout];
+    y += fh + 2;
+
+    // Ô tìm kiếm ngay dưới các mục (minimal style có lề trong 8pt mỗi bên)
+    self.searchBar.frame = CGRectMake(4, y, W - 8, 44);
+    y += 44 + 2;
+
+    // Lọc thời gian (trái) + gọi đến / gọi đi (phải)
+    CGFloat rowH = round(32 * MIN(fs, 1.25));
+    [self.dirSeg setTitleTextAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:13 * MIN(fs, 1.25) weight:UIFontWeightSemibold]}
+                               forState:UIControlStateNormal];
+    CGFloat segW = MIN(200, inner * 0.52);
+    CGFloat btnW = MIN(inner - segW - 8, ceil([self.dateBtn sizeThatFits:CGSizeMake(inner, rowH)].width));
+    self.dateBtn.frame = CGRectMake(12, y, btnW, rowH);
+    self.dirSeg.frame = CGRectMake(W - 12 - segW, y, segW, rowH);
+    y += rowH + 6;
+
     CGFloat lh = ceil(self.headerLabel.font.lineHeight) + 4;
-    self.headerLabel.frame = CGRectMake(0, 6 + fh + 4, W, lh);
-    CGFloat H = 6 + fh + 4 + lh + 2;
+    self.headerLabel.frame = CGRectMake(0, y, W, lh);
+    CGFloat H = y + lh + 2;
     if (fabs(self.headerView.frame.size.height - H) > 0.5 || fabs(self.headerView.frame.size.width - W) > 0.5) {
         self.headerView.frame = CGRectMake(0, 0, W, H);
         self.tableView.tableHeaderView = self.headerView;
     }
+}
+
+- (void)dirChanged:(UISegmentedControl *)sc {
+    self.dirFilter = sc.selectedSegmentIndex;
+    UIColor *tint = sc.selectedSegmentIndex == 1 ? CRXSDirColor(NO) : sc.selectedSegmentIndex == 2 ? CRXSDirColor(YES) : nil;
+    sc.selectedSegmentTintColor = tint;
+    [sc setTitleTextAttributes:@{NSForegroundColorAttributeName: tint ? UIColor.whiteColor : UIColor.labelColor}
+                      forState:UIControlStateSelected];
+    [self applyFilter];
+}
+
+#pragma mark - Lọc thời gian: ngày / tháng / năm
+
+- (void)setRangeFrom:(NSDate *)start to:(NSDate *)end title:(NSString *)title {
+    self.rangeStart = start; self.rangeEnd = end; self.rangeTitle = start ? title : nil;
+    [self rebuildDateButton];
+    [self layoutHeader];
+    [self applyFilter];
+    if (start && self.sections.count)
+        [self.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]
+                              atScrollPosition:UITableViewScrollPositionTop animated:YES];
+}
+
+- (void)filterUnit:(NSCalendarUnit)unit containing:(NSDate *)d title:(NSString *)title {
+    NSDate *start = nil; NSTimeInterval len = 0;
+    [NSCalendar.currentCalendar rangeOfUnit:unit startDate:&start interval:&len forDate:d];
+    [self setRangeFrom:start to:[start dateByAddingTimeInterval:len] title:title];
+}
+
+- (void)lastDays:(NSInteger)n title:(NSString *)title {
+    NSCalendar *cal = NSCalendar.currentCalendar;
+    NSDate *today = [cal startOfDayForDate:[NSDate date]];
+    NSDate *start = [cal dateByAddingUnit:NSCalendarUnitDay value:-(n - 1) toDate:today options:0];
+    NSDate *end = [cal dateByAddingUnit:NSCalendarUnitDay value:1 toDate:today options:0];
+    [self setRangeFrom:start to:end title:title];
+}
+
+- (void)rebuildDateButton {
+    BOOL on = self.rangeStart != nil;
+    UIButtonConfiguration *cfg = on ? [UIButtonConfiguration filledButtonConfiguration] : [UIButtonConfiguration grayButtonConfiguration];
+    cfg.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    if (on) cfg.baseBackgroundColor = UIColor.systemOrangeColor;
+    cfg.title = on ? self.rangeTitle : @"Mọi thời gian";
+    cfg.image = [UIImage systemImageNamed:on ? @"calendar.badge.clock" : @"calendar"];
+    cfg.imagePadding = 5;
+    double fs = MIN(CRXSFontScale(), 1.25);
+    cfg.contentInsets = NSDirectionalEdgeInsetsMake(4, 10 * fs, 4, 10 * fs);
+    cfg.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:12 * fs weight:UIImageSymbolWeightSemibold];
+    cfg.titleLineBreakMode = NSLineBreakByTruncatingTail;
+    cfg.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *a) {
+        NSMutableDictionary *m = [a mutableCopy];
+        m[NSFontAttributeName] = [UIFont systemFontOfSize:13.5 * fs weight:UIFontWeightSemibold];
+        return m;
+    };
+    self.dateBtn.configuration = cfg;
+
+    __weak typeof(self) ws = self;
+    NSDate *now = [NSDate date];
+    NSCalendar *cal = NSCalendar.currentCalendar;
+    NSDateFormatter *mf = [NSDateFormatter new]; mf.dateFormat = @"MM/yyyy";
+    NSDateFormatter *yf = [NSDateFormatter new]; yf.dateFormat = @"yyyy";
+    NSDate *lastMonth = [cal dateByAddingUnit:NSCalendarUnitMonth value:-1 toDate:now options:0];
+
+    UIMenu *quick = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
+        [UIAction actionWithTitle:@"Hôm nay" image:nil identifier:nil handler:^(UIAction *a) {
+            [ws filterUnit:NSCalendarUnitDay containing:now title:@"Hôm nay"]; }],
+        [UIAction actionWithTitle:@"Hôm qua" image:nil identifier:nil handler:^(UIAction *a) {
+            [ws filterUnit:NSCalendarUnitDay containing:[cal dateByAddingUnit:NSCalendarUnitDay value:-1 toDate:now options:0] title:@"Hôm qua"]; }],
+        [UIAction actionWithTitle:@"7 ngày qua" image:nil identifier:nil handler:^(UIAction *a) { [ws lastDays:7 title:@"7 ngày qua"]; }],
+        [UIAction actionWithTitle:@"30 ngày qua" image:nil identifier:nil handler:^(UIAction *a) { [ws lastDays:30 title:@"30 ngày qua"]; }],
+    ]];
+    UIMenu *period = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
+        [UIAction actionWithTitle:[NSString stringWithFormat:@"Tháng này (%@)", [mf stringFromDate:now]] image:nil identifier:nil handler:^(UIAction *a) {
+            [ws filterUnit:NSCalendarUnitMonth containing:now title:[NSString stringWithFormat:@"Tháng %@", [mf stringFromDate:now]]]; }],
+        [UIAction actionWithTitle:[NSString stringWithFormat:@"Tháng trước (%@)", [mf stringFromDate:lastMonth]] image:nil identifier:nil handler:^(UIAction *a) {
+            [ws filterUnit:NSCalendarUnitMonth containing:lastMonth title:[NSString stringWithFormat:@"Tháng %@", [mf stringFromDate:lastMonth]]]; }],
+        [UIAction actionWithTitle:[NSString stringWithFormat:@"Năm nay (%@)", [yf stringFromDate:now]] image:nil identifier:nil handler:^(UIAction *a) {
+            [ws filterUnit:NSCalendarUnitYear containing:now title:[NSString stringWithFormat:@"Năm %@", [yf stringFromDate:now]]]; }],
+    ]];
+    UIMenu *pick = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
+        [UIAction actionWithTitle:@"Chọn ngày…" image:[UIImage systemImageNamed:@"calendar"] identifier:nil handler:^(UIAction *a) { [ws openCalendar]; }],
+        [UIAction actionWithTitle:@"Chọn tháng…" image:[UIImage systemImageNamed:@"calendar.day.timeline.left"] identifier:nil handler:^(UIAction *a) { [ws pickPeriod:NSCalendarUnitMonth]; }],
+        [UIAction actionWithTitle:@"Chọn năm…" image:[UIImage systemImageNamed:@"square.stack.3d.up"] identifier:nil handler:^(UIAction *a) { [ws pickPeriod:NSCalendarUnitYear]; }],
+    ]];
+    NSMutableArray *kids = [NSMutableArray arrayWithObjects:quick, period, pick, nil];
+    if (on) {
+        UIAction *clear = [UIAction actionWithTitle:@"Bỏ lọc thời gian" image:[UIImage systemImageNamed:@"xmark.circle"] identifier:nil handler:^(UIAction *a) {
+            [ws setRangeFrom:nil to:nil title:nil]; }];
+        clear.attributes = UIMenuElementAttributesDestructive;
+        [kids addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[clear]]];
+    }
+    self.dateBtn.menu = [UIMenu menuWithTitle:@"Lọc theo thời gian" children:kids];
+}
+
+// Danh sách các tháng / năm có bản ghi (kèm số cuộc) để chọn
+- (void)pickPeriod:(NSCalendarUnit)unit {
+    NSCalendar *cal = NSCalendar.currentCalendar;
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.dateFormat = unit == NSCalendarUnitYear ? @"yyyy" : @"MM/yyyy";
+    NSMutableDictionary<NSDate *, NSNumber *> *counts = [NSMutableDictionary dictionary];
+    for (NSDictionary *r in [self recordsForCurrentChip]) {
+        NSDate *start = nil;
+        [cal rangeOfUnit:unit startDate:&start interval:NULL forDate:r[rDate]];
+        if (start) counts[start] = @(counts[start].integerValue + 1);
+    }
+    NSString *what = unit == NSCalendarUnitYear ? @"năm" : @"tháng";
+    UIAlertController *sh = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Chọn %@", what]
+        message:counts.count ? nil : @"Chưa có bản ghi nào" preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray *keys = [counts.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSDate *a, NSDate *b) { return [b compare:a]; }];
+    for (NSDate *k in [keys subarrayWithRange:NSMakeRange(0, MIN(keys.count, (NSUInteger)36))]) {
+        NSString *label = [NSString stringWithFormat:@"%@ %@", unit == NSCalendarUnitYear ? @"Năm" : @"Tháng", [f stringFromDate:k]];
+        [sh addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@ — %ld cuộc", label, (long)counts[k].integerValue]
+                                               style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+            [self filterUnit:unit containing:k title:label];
+        }]];
+    }
+    [sh addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    sh.popoverPresentationController.sourceView = self.dateBtn;
+    [self presentViewController:sh animated:YES completion:nil];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -762,17 +942,6 @@ static UIImage *CRXSChipIcon(UIImage *img) {
         counts[k] = @(counts[k].integerValue + 1);
         if ([r[rStarred] boolValue]) stars++;
     }
-    if (self.dayFilter) {
-        NSDateFormatter *df = [NSDateFormatter new];
-        df.dateFormat = @"dd/MM/yyyy";
-        UIButton *d = [self chip:[df stringFromDate:self.dayFilter] key:@"day" icon:[UIImage systemImageNamed:@"xmark.circle.fill"]];
-        UIButtonConfiguration *cfg = d.configuration;
-        cfg.baseBackgroundColor = UIColor.systemOrangeColor;
-        cfg.baseForegroundColor = UIColor.whiteColor;
-        cfg.background.backgroundColor = UIColor.systemOrangeColor;
-        d.configuration = cfg;
-        [self.chipFlow addSubview:d];
-    }
     [self.chipFlow addSubview:[self chip:[NSString stringWithFormat:@"Tất cả %lu", (unsigned long)self.all.count]
                                               key:@"all" icon:CRXSChipIcon(CRXSAppIcon(NSBundle.mainBundle.bundleIdentifier))]];
     for (NSDictionary *src in self.sources) {
@@ -789,13 +958,6 @@ static UIImage *CRXSChipIcon(UIImage *img) {
 
 - (void)chipTapped:(UIButton *)b {
     NSString *k = b.accessibilityIdentifier;
-    if ([k isEqualToString:@"day"]) {   // bấm chip ngày = bỏ lọc ngày
-        self.dayFilter = nil;
-        [self restoreRightItems];
-        [self rebuildChips];
-        [self applyFilter];
-        return;
-    }
     if ([k isEqualToString:@"+"]) {
         CRXSAddSourceFlow(self, ^{ [self reload]; });
         return;
@@ -844,10 +1006,7 @@ static UIImage *CRXSChipIcon(UIImage *img) {
 - (void)restoreRightItems {
     UIBarButtonItem *gear = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"gearshape.fill"]
                                                              style:UIBarButtonItemStylePlain target:self action:@selector(openSettings)];
-    UIBarButtonItem *calB = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:self.dayFilter ? @"calendar.badge.clock" : @"calendar"]
-                                                             style:UIBarButtonItemStylePlain target:self action:@selector(openCalendar)];
-    calB.tintColor = self.dayFilter ? UIColor.systemOrangeColor : nil;
-    self.navigationItem.rightBarButtonItems = @[gear, calB];
+    self.navigationItem.rightBarButtonItems = @[gear];
 }
 
 // Bản ghi của mục đang chọn (chưa lọc ngày) để lịch đếm đúng
@@ -864,16 +1023,14 @@ static UIImage *CRXSChipIcon(UIImage *img) {
 - (void)openCalendar {
     CRXSCalendarViewController *c = [CRXSCalendarViewController new];
     c.records = [self recordsForCurrentChip];
-    c.selected = self.dayFilter;
+    NSTimeInterval span = self.rangeStart ? [self.rangeEnd timeIntervalSinceDate:self.rangeStart] : 0;
+    c.selected = (span > 0 && span <= 90000) ? self.rangeStart : nil;   // chỉ đánh dấu khi đang lọc đúng 1 ngày
     __weak typeof(self) ws = self;
     c.onPick = ^(NSDate *day) {
-        ws.dayFilter = day;
-        [ws restoreRightItems];
-        [ws rebuildChips];
-        [ws applyFilter];
-        if (day && ws.sections.count)
-            [ws.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]
-                                atScrollPosition:UITableViewScrollPositionTop animated:YES];
+        if (!day) { [ws setRangeFrom:nil to:nil title:nil]; return; }
+        NSDateFormatter *df = [NSDateFormatter new];
+        df.dateFormat = @"dd/MM/yyyy";
+        [ws filterUnit:NSCalendarUnitDay containing:day title:[df stringFromDate:day]];
     };
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:c];
     nav.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.mediumDetent,
