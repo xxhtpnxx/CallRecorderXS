@@ -847,13 +847,17 @@ static void CRXSStyleSquare(UIButton *b, NSString *title, NSString *symbol, UICo
     for (UIView *v in self.selBtns) v.hidden = !edit;
     self.selAllBtn.hidden = self.selCountL.hidden = self.selHintL.hidden = !edit;
 
-    void (^rowOf)(NSArray<UIButton *> *) = ^(NSArray<UIButton *> *bs) {
-        CGFloat w = (inner - gap * (bs.count - 1)) / bs.count;
-        for (NSUInteger i = 0; i < bs.count; i++) bs[i].frame = CGRectMake(12 + i * (w + gap), y, w, rowH);
+    // Mọi nút cùng một cỡ (chia 4 cột), hàng ít nút hơn thì căn giữa cho cân 2 bên.
+    // y truyền vào làm tham số: block chép giá trị biến lúc tạo nên không được dùng y bên ngoài.
+    const CGFloat cellW = floor((inner - gap * 3) / 4);
+    void (^rowOf)(NSArray<UIButton *> *, CGFloat) = ^(NSArray<UIButton *> *bs, CGFloat rowY) {
+        CGFloat total = cellW * bs.count + gap * (bs.count - 1);
+        CGFloat x0 = 12 + floor((inner - total) / 2);
+        for (NSUInteger i = 0; i < bs.count; i++) bs[i].frame = CGRectMake(x0 + i * (cellW + gap), rowY, cellW, rowH);
     };
     if (!edit) {
-        rowOf(self.dirBtns);  y += rowH + gap;
-        rowOf(self.timeBtns); y += rowH + 2;
+        rowOf(self.dirBtns, y);  y += rowH + gap;
+        rowOf(self.timeBtns, y); y += rowH + 2;
         self.searchBar.frame = CGRectMake(4, y, W - 8, 44);
         y += 44 + 2;
     } else {
@@ -865,7 +869,7 @@ static void CRXSStyleSquare(UIButton *b, NSString *title, NSString *symbol, UICo
         self.selHintL.font = [UIFont systemFontOfSize:12 * MIN(fs, 1.25)];
         self.selHintL.frame = CGRectMake(14, y, inner, 16);
         y += 20;
-        rowOf(self.selBtns); y += rowH + 8;
+        rowOf(self.selBtns, y); y += rowH + 8;
     }
     CGFloat lh = ceil(self.headerLabel.font.lineHeight) + 4;
     self.headerLabel.frame = CGRectMake(0, y, W, lh);
