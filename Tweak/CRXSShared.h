@@ -16,6 +16,7 @@
 #define CRXS_N_PREFS      "com.htpn.crxs.prefs"             // app đổi cài đặt
 #define CRXS_N_UPDATED    "com.htpn.crxs.updated"           // có bản ghi mới / index thay đổi
 #define CRXS_N_SHARE      "com.htpn.crxs.share"             // app nhờ SpringBoard mở bảng chia sẻ
+#define CRXS_N_RECPREVIEW "com.htpn.crxs.recpreview"        // app: xem thử vị trí REC (hiện 4 giây)
 #define CRXS_SHARE_REQ    CRXS_ROOT_DIR @"/share-request.plist"
 
 #define CRXS_RAW_PREFIX   @"crxs_"
@@ -39,7 +40,11 @@
 #define kSources         @"sources"          // [{id, name, on}] — mục nguồn, có thể thêm app
 #define kFontSize        @"fontSize"         // 0 nhỏ, 1 vừa, 2 lớn, 3 rất lớn
 #define kRecBadge        @"recBadge"         // chấm REC đỏ khi đang ghi
-#define kRecBadgeStyle   @"recBadgeStyle"    // 0 gắn vào Dynamic Island, 1 dưới đảo (có đồng hồ)
+#define kRecBadgeStyle   @"recBadgeStyle"    // 0 gắn vào Dynamic Island, 1 viên REC có đồng hồ, 2 chỉ chấm đỏ
+#define kRecOffsetY      @"recOffsetY"       // pt: dời lên(-)/xuống(+) (kiểu 1, 2)
+#define kRecAlign        @"recAlign"         // 0 trái, 1 giữa, 2 phải (kiểu 1, 2)
+#define kRecScale        @"recScale"         // % cỡ: 70..150
+#define kRecAlpha        @"recAlpha"         // % độ đậm: 30..100
 #define kTGEnabled       @"tg.enabled"
 #define kTGToken         @"tg.token"
 #define kTGChat          @"tg.chat"

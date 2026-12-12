@@ -17,6 +17,8 @@
 #define kOutRate 24000.0
 #define CRXSKindMicValue 0   // = CRXSKindMic trong CRXSCapture.h
 
+static void CRXSRecPreviewCB(CFNotificationCenterRef c, void *o, CFStringRef n, const void *obj, CFDictionaryRef u);
+
 #pragma mark - Model
 
 @interface CRXSCall : NSObject
@@ -58,6 +60,10 @@
 @property (nonatomic, strong) NSTimer *recTimer;
 @property (nonatomic) double recStartMs;
 @property (nonatomic) BOOL recIslandMode;
+@property (nonatomic, strong) UIView *recPill;
+@property (nonatomic) NSInteger recStyle;
+@property (nonatomic) BOOL recForCall;
+@property (nonatomic) NSUInteger recPreviewToken;
 @property (nonatomic, strong) UIWindow *shareWindow;
 @end
 
@@ -79,6 +85,8 @@
 
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, CRXSShareCB,
                                     CFSTR(CRXS_N_SHARE), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, CRXSRecPreviewCB,
+                                    CFSTR(CRXS_N_RECPREVIEW), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
     dispatch_async(dispatch_get_main_queue(), ^{
         self.observer = [CXCallObserver new];
         [self.observer setDelegate:self queue:dispatch_get_main_queue()];
@@ -97,11 +105,9 @@
 
 #pragma mark - Chấm REC đỏ khi đang ghi
 
-- (void)showRecBadge:(double)startMs {
-    if (!CRXSPrefBool(CRXSPrefs(), kRecBadge, YES)) return;
-    self.recStartMs = startMs;
-    if (self.recWindow) { self.recWindow.hidden = NO; return; }
-
+// Tạo cửa sổ REC (một lần), vị trí/kiểu do layoutRecBadge quyết định theo cài đặt
+- (void)ensureRecWindow {
+    if (self.recWindow) return;
     UIWindowScene *scene = nil;
     for (UIScene *sc in UIApplication.sharedApplication.connectedScenes)
         if ([sc isKindOfClass:UIWindowScene.class]) { scene = (UIWindowScene *)sc; break; }
@@ -116,25 +122,51 @@
     vc.view.backgroundColor = UIColor.clearColor;
     vc.view.userInteractionEnabled = NO;
     w.rootViewController = vc;
-
     UIView *pill = [UIView new];
     UIView *dot = [UIView new];
     dot.backgroundColor = UIColor.systemRedColor;
     UILabel *l = [UILabel new];
-    l.textColor = UIColor.whiteColor;
     [pill addSubview:dot];
     [pill addSubview:l];
     [vc.view addSubview:pill];
+    w.hidden = NO;
+    self.recWindow = w; self.recLabel = l; self.recDot = dot; self.recPill = pill;
 
+    __weak typeof(self) ws = self;
+    self.recTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) {
+        double sec = ([NSDate date].timeIntervalSince1970 * 1000 - ws.recStartMs) / 1000.0;
+        int s = MAX(0, (int)sec);
+        NSString *tm = s >= 3600 ? [NSString stringWithFormat:@"%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60]
+                                 : [NSString stringWithFormat:@"%02d:%02d", s / 60, s % 60];
+        if (ws.recStyle == 0) ws.recLabel.text = tm;
+        else if (ws.recStyle == 1) ws.recLabel.text = [@"REC " stringByAppendingString:tm];
+        ws.recDot.alpha = ws.recDot.alpha > 0.5 ? 0.25 : 1.0;   // nhấp nháy
+    }];
+}
+
+- (void)layoutRecBadge {
+    UIView *pill = self.recPill; UIView *dot = self.recDot; UILabel *l = self.recLabel;
+    if (!pill) return;
+    NSDictionary *p = CRXSPrefs();
     CGFloat W = UIScreen.mainScreen.bounds.size.width;
-    CGFloat safeTop = w.safeAreaInsets.top;
+    CGFloat safeTop = self.recWindow.safeAreaInsets.top;
     if (safeTop <= 0) safeTop = UIApplication.sharedApplication.windows.firstObject.safeAreaInsets.top;
     BOOL hasIsland = safeTop >= 51;            // iPhone 14 Pro / Pro Max trở lên
-    self.recIslandMode = hasIsland && CRXSPrefInt(CRXSPrefs(), kRecBadgeStyle, 0) == 0;
+    NSInteger style = CRXSPrefInt(p, kRecBadgeStyle, 0);
+    if (style == 0 && !hasIsland) style = 1;
+    self.recStyle = style;
+    self.recIslandMode = style == 0;
+    CGFloat offY = CRXSPrefInt(p, kRecOffsetY, 0);
+    NSInteger align = CRXSPrefInt(p, kRecAlign, 1);
+    CGFloat scale = MAX(70, MIN(150, CRXSPrefInt(p, kRecScale, 100))) / 100.0;
+    pill.transform = CGAffineTransformIdentity;
+    pill.alpha = MAX(30, MIN(100, CRXSPrefInt(p, kRecAlpha, 100))) / 100.0;
+    pill.layer.borderWidth = 0;
+    l.hidden = NO;
 
-    if (self.recIslandMode) {
-        // Khối đen ôm cân 2 bên Dynamic Island (đảo 126 x 37.33pt, cách đỉnh 11.33pt, nằm giữa màn hình):
-        // giờ ghi chạy từng giây bên trái, chấm đỏ nhấp nháy bên phải.
+    if (style == 0) {
+        // Khối đen ôm cân 2 bên Dynamic Island (đảo 126 x 37.33pt, cách đỉnh 11.33pt):
+        // giờ ghi bên trái, chấm đỏ bên phải
         const CGFloat islandW = 126, islandH = 37.33, islandY = 11.33;
         l.font = [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightSemibold];
         l.textColor = [UIColor colorWithRed:1 green:0.27 blue:0.23 alpha:1];
@@ -142,54 +174,86 @@
         l.text = @"00:00";
         [l sizeToFit];
         CGFloat labelW = ceil(l.bounds.size.width);
-        l.adjustsFontSizeToFitWidth = YES;                      // "1:02:03" (> 1 giờ) tự thu nhỏ cho vừa
+        l.adjustsFontSizeToFitWidth = YES;
         l.minimumScaleFactor = 0.7;
-        CGFloat ext = MAX(40, labelW + 14);                      // phần nhô ra mỗi bên (bằng nhau), gọn để không đè giờ/sóng
+        CGFloat ext = MAX(40, labelW + 14);
         CGFloat pw = islandW + 2 * ext;
         pill.frame = CGRectMake(round((W - pw) / 2), islandY, pw, islandH);
-        pill.backgroundColor = UIColor.blackColor;              // trùng màu đảo -> nhìn liền một khối
+        pill.backgroundColor = UIColor.blackColor;
         pill.layer.cornerRadius = islandH / 2;
         pill.layer.cornerCurve = kCACornerCurveContinuous;
         dot.layer.cornerRadius = 5;
-        // Bên trái: giờ ghi chạy từng giây; bên phải: chấm đỏ (lùi vào 4pt khỏi bo góc)
-        l.frame = CGRectMake((ext - labelW) / 2 + 4, (islandH - l.bounds.size.height) / 2,
-                             labelW, l.bounds.size.height);
+        l.frame = CGRectMake((ext - labelW) / 2 + 4, (islandH - l.bounds.size.height) / 2, labelW, l.bounds.size.height);
         dot.frame = CGRectMake(ext + islandW + (ext - 10) / 2 - 4, (islandH - 10) / 2, 10, 10);
-    } else {
-        // Kiểu cũ: viên thuốc nhỏ dưới đảo / thanh trạng thái, có đồng hồ
+        return;   // kiểu gắn đảo không dời/thu phóng
+    }
+
+    CGRect f;
+    if (style == 1) {
+        // Viên REC có đồng hồ
         pill.backgroundColor = [UIColor colorWithWhite:0 alpha:0.72];
         pill.layer.cornerRadius = 12;
         pill.layer.borderWidth = 1;
         pill.layer.borderColor = [UIColor colorWithRed:1 green:0.25 blue:0.25 alpha:0.9].CGColor;
         l.font = [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightBold];
+        l.textColor = UIColor.whiteColor;
         l.text = @"REC 00:00";
         [l sizeToFit];
         CGFloat pw = 9 + 9 + 6 + l.bounds.size.width + 14;
-        pill.frame = CGRectMake((W - pw) / 2, (hasIsland ? 52 : MAX(safeTop, 20)) + 4, pw, 24);
+        f = CGRectMake(0, 0, pw, 24);
         dot.frame = CGRectMake(9, 7.5, 9, 9);
         dot.layer.cornerRadius = 4.5;
         l.frame = CGRectMake(24, (24 - l.bounds.size.height) / 2, l.bounds.size.width + 6, l.bounds.size.height);
+    } else {
+        // Chỉ chấm đỏ nhấp nháy (gọn nhất, khó đè lên thứ khác)
+        pill.backgroundColor = UIColor.clearColor;
+        l.hidden = YES;
+        f = CGRectMake(0, 0, 12, 12);
+        dot.frame = CGRectMake(1, 1, 10, 10);
+        dot.layer.cornerRadius = 5;
+        dot.layer.borderWidth = 1;
+        dot.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.6].CGColor;
     }
-    w.hidden = NO;
-    self.recWindow = w; self.recLabel = l; self.recDot = dot;
+    CGFloat baseY = (hasIsland ? 52 : MAX(safeTop, 20)) + 4;
+    CGFloat x = align == 0 ? 16 : (align == 2 ? W - f.size.width - 16 : (W - f.size.width) / 2);
+    CGFloat H = UIScreen.mainScreen.bounds.size.height;
+    CGFloat y = MAX(2, MIN(H - f.size.height - 4, baseY + offY));
+    pill.frame = CGRectMake(round(x), round(y), f.size.width, f.size.height);
+    pill.transform = CGAffineTransformMakeScale(scale, scale);
+}
 
-    __weak typeof(self) ws = self;
-    self.recTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) {
-        double sec = ([NSDate date].timeIntervalSince1970 * 1000 - ws.recStartMs) / 1000.0;
-        int s = MAX(0, (int)sec);
-        ws.recLabel.text = ws.recIslandMode
-            ? (s >= 3600 ? [NSString stringWithFormat:@"%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60]
-                         : [NSString stringWithFormat:@"%02d:%02d", s / 60, s % 60])
-            : s >= 3600 ? [NSString stringWithFormat:@"REC %d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60]
-                                         : [NSString stringWithFormat:@"REC %02d:%02d", s / 60, s % 60];
-        ws.recDot.alpha = ws.recDot.alpha > 0.5 ? 0.25 : 1.0;   // nhấp nháy
-    }];
+- (void)showRecBadge:(double)startMs {
+    if (!CRXSPrefBool(CRXSPrefs(), kRecBadge, YES)) return;
+    self.recForCall = YES;
+    self.recStartMs = startMs;
+    [self ensureRecWindow];
+    self.recWindow.hidden = NO;
+    [self layoutRecBadge];
 }
 
 - (void)hideRecBadge {
+    self.recForCall = NO;
     [self.recTimer invalidate]; self.recTimer = nil;
     self.recWindow.hidden = YES;
-    self.recWindow = nil; self.recLabel = nil; self.recDot = nil;
+    self.recWindow = nil; self.recLabel = nil; self.recDot = nil; self.recPill = nil;
+}
+
+// Xem thử vị trí từ app: hiện 4 giây (nếu đang ghi thật thì chỉ cập nhật vị trí)
+static void CRXSRecPreviewCB(CFNotificationCenterRef c, void *o, CFStringRef n, const void *obj, CFDictionaryRef u) {
+    dispatch_async(dispatch_get_main_queue(), ^{ [[CRXSController shared] previewRecBadge]; });
+}
+
+- (void)previewRecBadge {
+    if (!self.recForCall) {
+        if (!self.recWindow) self.recStartMs = [NSDate date].timeIntervalSince1970 * 1000;
+        [self ensureRecWindow];
+        self.recWindow.hidden = NO;
+    }
+    [self layoutRecBadge];
+    NSUInteger token = ++self.recPreviewToken;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (token == self.recPreviewToken && !self.recForCall) [self hideRecBadge];
+    });
 }
 
 #pragma mark - Bảng chia sẻ chạy trong SpringBoard (app tự mở bị văng trong MobileIcons)

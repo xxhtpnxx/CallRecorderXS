@@ -40,7 +40,12 @@
         @{@"h": @"Giao diện", @"f": @"Cỡ chữ áp dụng cho danh sách bản ghi và các mục.", @"rows": @[
             @{@"t": @"seg", @"k": kFontSize, @"l": @"Cỡ chữ", @"d": @1, @"o": @[@"Nhỏ", @"Vừa", @"Lớn", @"Rất lớn"]},
             SW(kRecBadge, @"Hiện chấm REC đỏ khi đang ghi", YES),
-            @{@"t": @"seg", @"k": kRecBadgeStyle, @"l": @"Vị trí REC", @"d": @0, @"o": @[@"Dynamic Island", @"Dưới đảo"]}]},
+            @{@"t": @"seg", @"k": kRecBadgeStyle, @"l": @"Kiểu REC", @"d": @0, @"o": @[@"Đảo", @"Viên REC", @"Chấm đỏ"]},
+            @{@"t": @"sl", @"k": kRecOffsetY, @"l": @"Lên / xuống", @"min": @(-50), @"max": @(700), @"d": @0, @"u": @"pt"},
+            @{@"t": @"seg", @"k": kRecAlign, @"l": @"Ngang", @"d": @1, @"o": @[@"Trái", @"Giữa", @"Phải"]},
+            @{@"t": @"sl", @"k": kRecScale, @"l": @"Cỡ", @"min": @70, @"max": @150, @"d": @100, @"u": @"%"},
+            @{@"t": @"sl", @"k": kRecAlpha, @"l": @"Độ đậm", @"min": @30, @"max": @100, @"d": @100, @"u": @"%"},
+            ACT(@"previewRec", @"Xem thử vị trí REC (4 giây)", NO)]},
         @{@"h": @"Sao lưu",
           @"f": @"Telegram: mở @BotFather → /newbot → chép token vào đây. Mở bot vừa tạo, bấm Start, rồi bấm \"Tự lấy Chat ID\". Mỗi bản ghi mới sẽ được gửi vào bot kèm tên, số, thời gian.\niCloud Drive: chép vào thư mục GhiAmXS (đang thử nghiệm, tuỳ máy có đồng bộ hay không).\nGoogle Drive cần đăng nhập OAuth nên chưa hỗ trợ.",
           @"rows": @[
@@ -135,6 +140,19 @@
         NSString *v = self.prefs[k];
         c.detailTextLabel.text = v.length ? v : @"Trống";
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else if ([t isEqualToString:@"sl"]) {
+        NSInteger v = CRXSPrefInt(self.prefs, k, [row[@"d"] integerValue]);
+        UISlider *sl = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 150, 30)];
+        sl.minimumValue = [row[@"min"] floatValue];
+        sl.maximumValue = [row[@"max"] floatValue];
+        sl.value = v;
+        sl.accessibilityIdentifier = k;
+        [sl addTarget:self action:@selector(slid:) forControlEvents:UIControlEventValueChanged];
+        [sl addTarget:self action:@selector(previewRec) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
+        c.accessoryView = sl;
+        c.detailTextLabel.text = nil;
+        c.textLabel.text = [NSString stringWithFormat:@"%@  %ld%@", row[@"l"], (long)v, row[@"u"]];
+        c.selectionStyle = UITableViewCellSelectionStyleNone;
     } else if ([t isEqualToString:@"days"]) {
         NSInteger v = CRXSPrefInt(self.prefs, k, 0);
         c.detailTextLabel.text = v > 0 ? [NSString stringWithFormat:@"> %ld ngày", (long)v] : @"Tắt";
@@ -188,6 +206,29 @@
     CRXSAddSourceFlow(self, ^{ [self buildSpec]; [self.tableView reloadData]; });
 }
 
+// Thanh trượt vị trí REC: lưu + xem thử ngay (giới hạn 8 lần/giây)
+- (void)slid:(UISlider *)sl {
+    NSString *k = sl.accessibilityIdentifier;
+    NSInteger v = lroundf(sl.value);
+    self.prefs[k] = @(v);
+    UITableViewCell *c = (UITableViewCell *)sl.superview;
+    while (c && ![c isKindOfClass:UITableViewCell.class]) c = (UITableViewCell *)c.superview;
+    NSString *label = [[c.textLabel.text componentsSeparatedByString:@"  "] firstObject];
+    NSString *unit = [k isEqualToString:kRecOffsetY] ? @"pt" : @"%";
+    c.textLabel.text = [NSString stringWithFormat:@"%@  %ld%@", label ?: @"", (long)v, unit];
+    static CFAbsoluteTime last = 0;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (now - last < 0.12) return;
+    last = now;
+    [self save];
+    [self previewRec];
+}
+
+- (void)previewRec {
+    [self save];
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR(CRXS_N_RECPREVIEW), NULL, NULL, YES);
+}
+
 - (void)switched:(UISwitch *)s {
     NSString *k = s.accessibilityIdentifier;
     self.prefs[k] = @(s.on);
@@ -196,7 +237,12 @@
         self.prefs[kBackupSince] = [NSDate date];
     [self save];
 }
-- (void)segmented:(UISegmentedControl *)s { self.prefs[s.accessibilityIdentifier] = @(s.selectedSegmentIndex); [self save]; }
+- (void)segmented:(UISegmentedControl *)s {
+    self.prefs[s.accessibilityIdentifier] = @(s.selectedSegmentIndex);
+    [self save];
+    NSString *k = s.accessibilityIdentifier;
+    if ([k isEqualToString:kRecBadgeStyle] || [k isEqualToString:kRecAlign]) [self previewRec];   // thấy ngay vị trí mới
+}
 
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tv deselectRowAtIndexPath:ip animated:YES];
