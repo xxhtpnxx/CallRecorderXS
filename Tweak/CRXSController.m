@@ -44,6 +44,7 @@ static void CRXSRecPreviewCB(CFNotificationCenterRef c, void *o, CFStringRef n, 
 @property (nonatomic, strong) NSArray<CRXSRaw *> *segments; // chỉ dùng cho luồng đã gộp
 @property (nonatomic) double level;          // độ to chung của cả luồng (để tăng âm đều các đoạn)
 @property (nonatomic) double level90;        // dB: phân vị 90 của khung 50ms có tiếng (> -50 dB)
+@property (nonatomic) double bright;         // độ sáng phổ: năng lượng sai phân / năng lượng (luồng chỉ có dải trầm ~0.02, giọng đủ dải ~0.2+)
 @end
 @implementation CRXSRaw @end
 
@@ -557,6 +558,7 @@ static id CRXSValue(id obj, NSString *key) {
     double sum = 0; UInt64 total = 0;
     NSMutableData *env = [NSMutableData data];
     double fs = 0; int fn = 0;                       // khung 50ms = 400 mẫu ở 8kHz
+    double dsum = 0, prevS = 0;                      // năng lượng sai phân -> độ sáng phổ
     while (1) {
         AudioBufferList abl = { 1, { { 1, (UInt32)(N * sizeof(float)), buf } } };
         UInt32 frames = N;
@@ -564,6 +566,7 @@ static id CRXSValue(id obj, NSString *key) {
         for (UInt32 i = 0; i < frames; i++) {
             double v = buf[i] * buf[i];
             sum += v; fs += v;
+            double dd = buf[i] - prevS; dsum += dd * dd; prevS = buf[i];
             if (++fn == 400) {
                 float db = (float)(10 * log10(fs / 400 + 1e-10));
                 [env appendBytes:&db length:sizeof(db)];
@@ -583,6 +586,7 @@ static id CRXSValue(id obj, NSString *key) {
     for (long i = 0; i < ne; i++) if (e[i] > -55 && e[i] > mx - 35) { ps += pow(10, e[i] / 10); pn++; }
     r.speechRms = pn ? sqrt(ps / pn) : r.rms;
     r.level90 = CRXSLevel90(e, ne);
+    r.bright = sum > 0 ? dsum / sum : 0;
 }
 
 - (AudioStreamBasicDescription)floatMono:(double)rate {
@@ -647,11 +651,12 @@ static double CRXSEnvCorr(CRXSRaw *a, CRXSRaw *b) {
         CRXSRaw *m = [CRXSRaw new];
         CRXSRaw *first = segs.firstObject;
         m.kind = first.kind; m.group = g; m.tagMs = first.tagMs; m.path = first.path; m.segments = segs;
-        double sq = 0, ssq = 0, sec = 0;
+        double sq = 0, ssq = 0, sec = 0, bsum = 0;
         // Đường bao dB liền mạch theo thời gian thật; khoảng trống = im lặng
         NSMutableData *env = [NSMutableData data];
         for (CRXSRaw *r in segs) {
             sec += r.seconds; sq += r.rms * r.rms * r.seconds; ssq += r.speechRms * r.speechRms * r.seconds;
+            bsum += r.bright * r.seconds;
             long at = lround((r.tagMs - m.tagMs) / 50.0);
             long have = (long)(env.length / sizeof(float));
             float quiet = -100;
@@ -668,6 +673,7 @@ static double CRXSEnvCorr(CRXSRaw *a, CRXSRaw *b) {
         m.seconds = sec;
         m.rms = sec > 0 ? sqrt(sq / sec) : 0;
         m.speechRms = sec > 0 ? sqrt(ssq / sec) : 0;
+        m.bright = sec > 0 ? bsum / sec : 0;
         m.env = env;
         for (CRXSRaw *r in segs) r.level = m.speechRms > 0 ? m.speechRms : m.rms;
         m.level90 = CRXSLevel90(env.bytes, (long)(env.length / sizeof(float)));
@@ -704,9 +710,11 @@ static NSArray<CRXSRaw *> *CRXSExpand(NSArray<CRXSRaw *> *groups) {
         CRXSLog(@"cảnh báo: không có luồng dài >= %.0fs (dài nhất %.1fs)", minLen, maxSec);
     }
 
+    // Độ trong: luồng chỉ có dải trầm (một dải con của bộ xử lý thoại iOS) bị phạt nặng
+    double (^clarity)(CRXSRaw *) = ^double(CRXSRaw *r) { return fmin(1.5, fmax(0.05, r.bright / 0.12)); };
     NSComparator byWeight = ^NSComparisonResult(CRXSRaw *x, CRXSRaw *y) {
-        double wx = x.seconds * sqrt(x.rms) * (x.kind <= 1 ? 1.3 : 1.0);
-        double wy = y.seconds * sqrt(y.rms) * (y.kind <= 1 ? 1.3 : 1.0);
+        double wx = x.seconds * sqrt(x.rms) * clarity(x) * (x.kind <= 1 ? 1.3 : 1.0);
+        double wy = y.seconds * sqrt(y.rms) * clarity(y) * (y.kind <= 1 ? 1.3 : 1.0);
         return wx > wy ? NSOrderedAscending : (wx < wy ? NSOrderedDescending : NSOrderedSame);
     };
 
@@ -736,9 +744,20 @@ static NSArray<CRXSRaw *> *CRXSExpand(NSArray<CRXSRaw *> *groups) {
     CRXSLog(@"  không có luồng mic k0 dùng được, chọn theo độ khác giọng");
     for (CRXSRaw *r in ranked) {
         BOOL dup = NO;
-        for (CRXSRaw *k in keep) {
+        for (NSUInteger j = 0; j < keep.count; j++) {
+            CRXSRaw *k = keep[j];
             double c = CRXSEnvCorr(k, r);
-            if (c > 0.4) { dup = YES; CRXSLog(@"  bỏ k%d (trùng giọng k%d, r=%.2f)", r.kind, k.kind, c); break; }
+            if (c > 0.4) {
+                dup = YES;
+                // Cùng một giọng: giữ bản đủ dải tần (sáng hơn rõ rệt), bỏ bản chỉ có dải trầm
+                if (r.bright > k.bright * 1.6 && r.rms > k.rms * 0.05) {
+                    CRXSLog(@"  thay k%d sáng=%.3f bằng bản trong hơn sáng=%.3f (r=%.2f)", k.kind, k.bright, r.bright, c);
+                    keep[j] = r;
+                } else {
+                    CRXSLog(@"  bỏ k%d sáng=%.3f (trùng giọng, r=%.2f)", r.kind, r.bright, c);
+                }
+                break;
+            }
         }
         if (!dup) [keep addObject:r];
         if (keep.count == 2) break;   // cuộc gọi chỉ có 2 người: thêm luồng nữa dễ gây tiếng rè/vọng
@@ -1149,14 +1168,14 @@ static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
     };
 
     for (CRXSRaw *r in raw)
-        CRXSLog(@"  luồng k%d %.1fs rms=%.4f %@", r.kind, r.seconds, r.rms, r.path.lastPathComponent);
+        CRXSLog(@"  luồng k%d %.1fs rms=%.4f sáng=%.3f %@", r.kind, r.seconds, r.rms, r.bright, r.path.lastPathComponent);
 
     if (callSec < CRXSPrefInt(p, kMinDuration, 3)) {
         CRXSLog(@"cuộc gọi %.1fs ngắn hơn ngưỡng, bỏ", callSec);
         disposeRaw(); return;
     }
     NSArray *sel = [self selectStreams:raw callSeconds:callSec];
-    for (CRXSRaw *r in sel) CRXSLog(@"  -> chọn k%d %.1fs rms=%.4f", r.kind, r.seconds, r.rms);
+    for (CRXSRaw *r in sel) CRXSLog(@"  -> chọn k%d %.1fs rms=%.4f sáng=%.3f", r.kind, r.seconds, r.rms, r.bright);
     if (!sel.count) {
         CRXSLog(@"không tìm thấy luồng âm thanh hợp lệ (%lu file thô)", (unsigned long)raw.count);
         disposeRaw(); return;
