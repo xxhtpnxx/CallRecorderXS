@@ -18,3 +18,4 @@ void CRXSCaptureConverter(AudioConverterRef conv, UInt32 frames, const AudioBuff
 
 void CRXSConverterRegister(AudioConverterRef conv, const AudioStreamBasicDescription *dst);
 void CRXSConverterUnregister(AudioConverterRef conv);
+void CRXSUnitDisposed(void *unit);   // gọi khi iOS huỷ một AudioUnit

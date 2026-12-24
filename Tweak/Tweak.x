@@ -56,6 +56,16 @@ static OSStatus CRXSRenderTrampoline(void *inRefCon, AudioUnitRenderActionFlags 
 
 %end
 
+%group UnitLife
+
+// iOS huỷ AudioUnit -> đóng luồng ghi của nó trước khi bộ nhớ bị giải phóng
+%hookf(OSStatus, AudioComponentInstanceDispose, AudioComponentInstance inst) {
+    CRXSUnitDisposed((void *)inst);
+    return %orig;
+}
+
+%end
+
 %group DaemonProcess
 
 %hookf(OSStatus, AudioUnitProcess, AudioUnit unit, AudioUnitRenderActionFlags *flags,
@@ -122,6 +132,7 @@ static OSStatus CRXSRenderTrampoline(void *inRefCon, AudioUnitRenderActionFlags 
 
         // Daemon có sandbox, có thể không đọc được prefs -> mặc định 1|2. App VoIP: chỉ AudioUnit IO.
         NSInteger mask = daemon ? CRXSPrefInt(CRXSPrefs(), kDaemonHooks, 3) : 1;
+        if (mask & 3) { %init(UnitLife); }
         if (mask & 1) { %init(IOUnits); }
         if (mask & 2) { %init(DaemonProcess); }
         if (mask & 4) { %init(DaemonConverter); }

@@ -96,13 +96,33 @@ static BOOL CRXSFormatForUnit(AudioUnit unit, CRXSKind kind, AudioStreamBasicDes
 
 #pragma mark - Slot
 
+// Mỗi lần iOS huỷ một AudioUnit, tăng bộ đếm của địa chỉ đó; khi địa chỉ được dùng lại
+// cho bộ xử lý mới thì định danh luồng (s<id>) khác đi, SpringBoard không gộp nhầm.
+#define kMaxDisposed 128
+static _Atomic uintptr_t gDispKey[kMaxDisposed];
+static _Atomic int gDispCount[kMaxDisposed];
+
+static int CRXSDisposeCount(uintptr_t p) {
+    for (int i = 0; i < kMaxDisposed; i++) if (atomic_load(&gDispKey[i]) == p) return atomic_load(&gDispCount[i]);
+    return 0;
+}
+
+static void CRXSBumpDispose(uintptr_t p) {
+    for (int i = 0; i < kMaxDisposed; i++) if (atomic_load(&gDispKey[i]) == p) { atomic_fetch_add(&gDispCount[i], 1); return; }
+    for (int i = 0; i < kMaxDisposed; i++) {
+        uintptr_t z = 0;
+        if (atomic_compare_exchange_strong(&gDispKey[i], &z, p)) { atomic_store(&gDispCount[i], 1); return; }
+    }
+}
+
 static ExtAudioFileRef CRXSOpenFile(int idx, void *obj, CRXSKind kind, const AudioStreamBasicDescription *client) {
     if (!gOutDir) return NULL;
     // Thời điểm mở file thật (không phải đầu phiên) để canh đúng khi luồng mở muộn / mở lại.
     // s<id> = định danh đối tượng audio: các đoạn của cùng một luồng được SpringBoard gộp lại.
     long long nowMs = (long long)([NSDate date].timeIntervalSince1970 * 1000);
     NSString *name = [NSString stringWithFormat:@"%@%lld_%d_%02d_s%lx_k%d.caf",
-                      CRXS_RAW_PREFIX, nowMs, getpid(), idx, (unsigned long)(uintptr_t)obj, (int)kind];
+                      CRXS_RAW_PREFIX, nowMs, getpid(), idx,
+                      (unsigned long)((uintptr_t)obj ^ ((uintptr_t)CRXSDisposeCount((uintptr_t)obj) << 44)), (int)kind];
     NSURL *url = [NSURL fileURLWithPath:[gOutDir stringByAppendingPathComponent:name]];
 
     AudioStreamBasicDescription ff = {0};
@@ -137,13 +157,7 @@ static void CRXSPrepareSlot(int idx, void *obj, CRXSKind kind, const AudioStream
     dispatch_async(gQ, ^{
         CRXSSlot *s = &gSlots[idx];
         AudioStreamBasicDescription f = fmt;
-        BOOL ok = hasFmt;
-        if (!ok) {
-            AudioUnit unit = (AudioUnit)obj;
-            // Trong app chỉ nhận AU vào/ra (RemoteIO / VoiceProcessingIO) để khỏi lẫn nhạc, hiệu ứng.
-            BOOL needIO = (kind == CRXSKindMic || kind == CRXSKindSpeaker);
-            ok = (!needIO || CRXSUnitIsIO(unit)) && CRXSFormatForUnit(unit, kind, &f);
-        }
+        BOOL ok = hasFmt;   // định dạng luôn được lấy sẵn lúc AudioUnit còn sống (trong CRXSWrite)
         if (!ok || !CRXSFormatUsable(&f) || gen != atomic_load(&gGeneration) || !CRXSIsRecording()) {
             atomic_store(&s->state, kSlotIgnored);
             return;
@@ -181,7 +195,47 @@ static void CRXSWrite(void *obj, CRXSKind kind, const AudioStreamBasicDescriptio
     uintptr_t expected = 0;
     if (atomic_compare_exchange_strong(&gSlots[freeIdx].key, &expected, key)) {
         atomic_store(&gSlots[freeIdx].state, kSlotPending);
-        CRXSPrepareSlot(freeIdx, obj, kind, knownFmt);
+        AudioStreamBasicDescription f;
+        if (knownFmt) {
+            f = *knownFmt;
+        } else {
+            // Đang ở trong lần render của chính AudioUnit này -> nó còn sống. Trước đây việc hỏi
+            // định dạng được dời sang luồng nền; nếu iOS huỷ AudioUnit trong lúc chờ (rất hay xảy ra
+            // lúc mới nhấc máy) thì mediaserverd crash (SIGBUS) và cuộc gọi bị rớt.
+            AudioUnit unit = (AudioUnit)obj;
+            BOOL needIO = (kind == CRXSKindMic || kind == CRXSKindSpeaker);
+            BOOL ok = (!needIO || CRXSUnitIsIO(unit)) && CRXSFormatForUnit(unit, kind, &f);
+            if (!ok) { atomic_store(&gSlots[freeIdx].state, kSlotIgnored); return; }
+        }
+        CRXSPrepareSlot(freeIdx, obj, kind, &f);
+    }
+}
+
+void CRXSUnitDisposed(void *unit) {
+    if (!unit) return;
+    CRXSBumpDispose((uintptr_t)unit);
+    for (int i = 0; i < kMaxSlots; i++) {
+        CRXSSlot *s = &gSlots[i];
+        uintptr_t k = atomic_load(&s->key);
+        if (!k || (k & ~(uintptr_t)3) != (uintptr_t)unit) continue;
+        int st = atomic_load(&s->state);
+        if (st == kSlotReady) {
+            int expected = kSlotReady;
+            if (!atomic_compare_exchange_strong(&s->state, &expected, kSlotDone)) continue;
+            ExtAudioFileRef f = s->file;
+            int kind = s->kind;
+            dispatch_async(gQ, ^{
+                usleep(30 * 1000);
+                if (s->file == f && f) {            // chưa bị phiên mới dùng lại slot
+                    ExtAudioFileDispose(f);
+                    s->file = NULL;
+                    if (kind == CRXSKindProcess || kind == CRXSKindConverter) atomic_fetch_sub(&gOpenFiles, 1);
+                    CRXSLog(@"đóng luồng #%02d k%d (AudioUnit bị huỷ)", i, kind);
+                }
+            });
+        } else if (st == kSlotPending || st == kSlotIgnored) {
+            atomic_store(&s->state, kSlotDone);
+        }
     }
 }
 
