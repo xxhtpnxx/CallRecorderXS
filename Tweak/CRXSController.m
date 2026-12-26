@@ -44,9 +44,13 @@ static void CRXSRecPreviewCB(CFNotificationCenterRef c, void *o, CFStringRef n, 
 @property (nonatomic, strong) NSArray<CRXSRaw *> *segments; // chỉ dùng cho luồng đã gộp
 @property (nonatomic) double level;          // độ to chung của cả luồng (để tăng âm đều các đoạn)
 @property (nonatomic) double level90;        // dB: phân vị 90 của khung 50ms có tiếng (> -50 dB)
+@property (nonatomic) int voice;            // 0/1: thuộc giọng nào (kênh trái/phải); -1 chưa gán
+@property (nonatomic) double voiceLevel;     // dB dùng để tính hệ số (chung cho các dải của cùng giọng); 0 = dùng level90
 @property (nonatomic) double bright;         // độ sáng phổ: năng lượng sai phân / năng lượng (luồng chỉ có dải trầm ~0.02, giọng đủ dải ~0.2+)
 @end
-@implementation CRXSRaw @end
+@implementation CRXSRaw
+- (instancetype)init { if ((self = [super init])) _voice = -1; return self; }
+@end
 
 #pragma mark - Controller
 
@@ -686,8 +690,53 @@ static double CRXSEnvCorr(CRXSRaw *a, CRXSRaw *b) {
 
 static NSArray<CRXSRaw *> *CRXSExpand(NSArray<CRXSRaw *> *groups) {
     NSMutableArray *out = [NSMutableArray array];
-    for (CRXSRaw *g in groups) [out addObjectsFromArray:g.segments ?: @[g]];
+    for (CRXSRaw *g in groups) {
+        for (CRXSRaw *r in g.segments ?: @[g]) {
+            r.voice = g.voice;
+            r.voiceLevel = g.voiceLevel;
+            if (r != g && !r.voiceLevel) r.level90 = g.level90;
+            [out addObject:r];
+        }
+    }
     return out;
+}
+
+// Độ trong theo hình chuông quanh giọng tự nhiên (độ sáng ~0.35 ở 8kHz):
+// phạt cả luồng chỉ có dải trầm (~0.02) lẫn luồng chỉ có dải cao (~2.0) — đều là dải con của bộ xử lý thoại iOS
+static double CRXSClarity(CRXSRaw *r) {
+    double b = fmax(r.bright, 1e-4), l = log(b / 0.35);
+    return fmax(0.01, exp(-(l * l) / (2 * 0.8 * 0.8)));
+}
+
+static BOOL CRXSNatural(CRXSRaw *r) { return r.bright >= 0.08 && r.bright <= 1.0; }
+
+// Từ một nhóm luồng CÙNG MỘT GIỌNG: lấy luồng tự nhiên; nếu chỉ có các dải tách rời thì cộng
+// dải tối + dải sáng để dựng lại giọng đủ dải (chung một hệ số)
+static NSArray<CRXSRaw *> *CRXSPickVoice(NSArray<CRXSRaw *> *members, int voice) {
+    CRXSRaw *nat = nil, *dark = nil, *lite = nil;
+    for (CRXSRaw *r in members) {   // members đã xếp theo trọng số giảm dần
+        if (CRXSNatural(r)) { if (!nat) nat = r; }
+        else if (r.bright < 0.08) { if (!dark) dark = r; }
+        else if (!lite) lite = r;
+    }
+    NSArray *pick;
+    if (nat) {
+        pick = @[nat];
+        nat.voiceLevel = 0;
+        CRXSLog(@"  giọng %d: luồng tự nhiên sáng=%.3f", voice, nat.bright);
+    } else if (dark && lite) {
+        double lv = 10 * log10(pow(10, dark.level90 / 10) + pow(10, lite.level90 / 10));
+        dark.voiceLevel = lv; lite.voiceLevel = lv;
+        pick = @[dark, lite];
+        CRXSLog(@"  giọng %d: ghép dải trầm (sáng=%.3f) + dải cao (sáng=%.3f) -> đủ dải", voice, dark.bright, lite.bright);
+    } else {
+        CRXSRaw *b = members.firstObject;
+        b.voiceLevel = 0;
+        pick = @[b];
+        CRXSLog(@"  giọng %d: chỉ có 1 dải (sáng=%.3f)", voice, b.bright);
+    }
+    for (CRXSRaw *r in pick) r.voice = voice;
+    return pick;
 }
 
 - (NSArray<CRXSRaw *> *)selectStreams:(NSArray<CRXSRaw *> *)raw callSeconds:(double)callSec {
@@ -710,58 +759,49 @@ static NSArray<CRXSRaw *> *CRXSExpand(NSArray<CRXSRaw *> *groups) {
         CRXSLog(@"cảnh báo: không có luồng dài >= %.0fs (dài nhất %.1fs)", minLen, maxSec);
     }
 
-    // Độ trong: luồng chỉ có dải trầm (một dải con của bộ xử lý thoại iOS) bị phạt nặng
-    double (^clarity)(CRXSRaw *) = ^double(CRXSRaw *r) { return fmin(1.5, fmax(0.05, r.bright / 0.12)); };
     NSComparator byWeight = ^NSComparisonResult(CRXSRaw *x, CRXSRaw *y) {
-        double wx = x.seconds * sqrt(x.rms) * clarity(x) * (x.kind <= 1 ? 1.3 : 1.0);
-        double wy = y.seconds * sqrt(y.rms) * clarity(y) * (y.kind <= 1 ? 1.3 : 1.0);
+        double wx = x.seconds * sqrt(x.rms) * CRXSClarity(x) * (x.kind <= 1 ? 1.3 : 1.0);
+        double wy = y.seconds * sqrt(y.rms) * CRXSClarity(y) * (y.kind <= 1 ? 1.3 : 1.0);
         return wx > wy ? NSOrderedAscending : (wx < wy ? NSOrderedDescending : NSOrderedSame);
     };
+    // Gom luồng thành từng GIỌNG: luồng trùng đường độ to (r > 0.4) với đại diện nhóm = cùng giọng
+    NSArray *(^clusters)(NSArray *) = ^NSArray *(NSArray *pool) {
+        NSArray *rk = [pool sortedArrayUsingComparator:byWeight];
+        if (rk.count > 16) rk = [rk subarrayWithRange:NSMakeRange(0, 16)];
+        NSMutableArray<NSMutableArray *> *cl = [NSMutableArray array];
+        for (CRXSRaw *r in rk) {
+            NSMutableArray *home = nil;
+            for (NSMutableArray *c in cl) if (CRXSEnvCorr(c.firstObject, r) > 0.4) { home = c; break; }
+            if (home) [home addObject:r]; else [cl addObject:[NSMutableArray arrayWithObject:r]];
+        }
+        return cl;
+    };
 
-    // 1) Giọng mình: luồng mic (k0) tốt nhất. Mic có thể ngắt quãng lúc nhấc máy (cuộc gọi đến)
-    //    nên chỉ cần dài >= 20% cuộc gọi, và KHÔNG bao giờ bị loại vì "trùng giọng" với loa.
+    // 1) Có luồng mic (k0, app VoIP): giọng mình = mic; giọng bên kia = nhóm tốt nhất trong các luồng còn lại
     CRXSRaw *mic = nil;
     for (CRXSRaw *r in [audible sortedArrayUsingComparator:byWeight]) {
         if (r.kind == CRXSKindMicValue && r.seconds >= MAX(1.0, callSec * 0.2)) { mic = r; break; }
     }
-
-    NSArray *ranked = [longEnough sortedArrayUsingComparator:byWeight];
-    NSMutableArray *keep = [NSMutableArray array];
     if (mic) {
-        [keep addObject:mic];
-        // 2) Giọng bên kia: luồng không phải mic tốt nhất
-        for (CRXSRaw *r in ranked) {
-            if (r.kind == CRXSKindMicValue) continue;
-            CRXSLog(@"  mic k0 ~ k%d r=%.2f", r.kind, CRXSEnvCorr(mic, r));
-            [keep addObject:r];
-            break;
-        }
+        mic.voice = 0; mic.voiceLevel = 0;
+        NSMutableArray *keep = [NSMutableArray arrayWithObject:mic];
+        NSMutableArray *others = [NSMutableArray array];
+        for (CRXSRaw *r in longEnough) if (r.kind != CRXSKindMicValue) [others addObject:r];
+        NSArray *cl = clusters(others);
+        if (cl.count) [keep addObjectsFromArray:CRXSPickVoice(cl.firstObject, 1)];
         return CRXSExpand(keep);
     }
 
-    // Không có luồng mic riêng (vd. cuộc gọi SIM chỉ bắt được qua AudioUnitProcess):
-    // lấy tối đa 2 luồng KHÁC GIỌNG nhau như trước
-    CRXSLog(@"  không có luồng mic k0 dùng được, chọn theo độ khác giọng");
-    for (CRXSRaw *r in ranked) {
-        BOOL dup = NO;
-        for (NSUInteger j = 0; j < keep.count; j++) {
-            CRXSRaw *k = keep[j];
-            double c = CRXSEnvCorr(k, r);
-            if (c > 0.4) {
-                dup = YES;
-                // Cùng một giọng: giữ bản đủ dải tần (sáng hơn rõ rệt), bỏ bản chỉ có dải trầm
-                if (r.bright > k.bright * 1.6 && r.rms > k.rms * 0.05) {
-                    CRXSLog(@"  thay k%d sáng=%.3f bằng bản trong hơn sáng=%.3f (r=%.2f)", k.kind, k.bright, r.bright, c);
-                    keep[j] = r;
-                } else {
-                    CRXSLog(@"  bỏ k%d sáng=%.3f (trùng giọng, r=%.2f)", r.kind, r.bright, c);
-                }
-                break;
-            }
-        }
-        if (!dup) [keep addObject:r];
-        if (keep.count == 2) break;   // cuộc gọi chỉ có 2 người: thêm luồng nữa dễ gây tiếng rè/vọng
+    // 2) Cuộc gọi SIM (chỉ có luồng k3): 2 nhóm giọng mạnh nhất, mỗi giọng một kênh
+    CRXSLog(@"  không có luồng mic k0 dùng được, gom theo giọng");
+    NSArray *cl = clusters(longEnough);
+    for (NSUInteger i = 0; i < cl.count; i++) {
+        NSArray *c = cl[i];
+        CRXSLog(@"  nhóm %lu: %lu luồng, đại diện sáng=%.3f rms=%.4f", (unsigned long)i, (unsigned long)c.count,
+                ((CRXSRaw *)c.firstObject).bright, ((CRXSRaw *)c.firstObject).rms);
     }
+    NSMutableArray *keep = [NSMutableArray array];
+    for (NSUInteger i = 0; i < MIN((NSUInteger)2, cl.count); i++) [keep addObjectsFromArray:CRXSPickVoice(cl[i], (int)i)];
     return CRXSExpand(keep.count ? keep : longEnough);
 }
 
@@ -939,9 +979,10 @@ static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
         CRXSMaxQualitySRC(st[i].f);
         st[i].alive = YES;
         st[i].pad = (UInt64)((r.tagMs - minTag) / 1000.0 * rate);
-        st[i].ch = r.kind == 0 ? 0 : (r.kind == 1 ? 1 : (int)((r.group ?: r.path).hash % 2));   // các đoạn cùng luồng chung 1 kênh   // mic = mình (trái), loa = người kia (phải)
+        st[i].ch = r.voice >= 0 ? r.voice : (r.kind == 1 ? 1 : 0);   // giọng 0 = trái, giọng 1 = phải   // các đoạn cùng luồng chung 1 kênh   // mic = mình (trái), loa = người kia (phải)
         // Cân 2 giọng ngang nhau (tương đối, ±12dB); mức tổng chỉnh ở lượt 2
-        st[i].gain = fmin(4.0, fmax(0.25, pow(10, (kTargetDb - r.level90) / 20)));
+        double lv = r.voiceLevel != 0 ? r.voiceLevel : r.level90;   // các dải của cùng giọng dùng chung hệ số
+        st[i].gain = fmin(4.0, fmax(0.25, pow(10, (kTargetDb - lv) / 20)));
         if (denoise) st[i].nr = CRXSNRCreate();
         st[i].hp = CRXSHighPass(90, rate);
         if (smooth && r.kind != 0) {
