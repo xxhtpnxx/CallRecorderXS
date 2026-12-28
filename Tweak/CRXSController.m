@@ -748,7 +748,7 @@ static NSArray<CRXSRaw *> *CRXSPickVoice(NSArray<CRXSRaw *> *members, int voice)
     if (!CRXSPrefBool(CRXSPrefs(), kSmartFilter, YES)) return CRXSExpand(audible);
 
     // Luồng cuộc gọi kéo dài gần suốt cuộc gọi; âm báo, nhạc chuông thì ngắn
-    double minLen = callSec >= 6 ? callSec * 0.5 : 0;
+    double minLen = callSec >= 6 ? callSec * 0.3 : 0;   // luồng có thể được tạo lại giữa cuộc gọi (đổi loa/tai nghe)
     NSMutableArray *longEnough = [NSMutableArray array];
     for (CRXSRaw *r in audible) if (r.seconds >= minLen) [longEnough addObject:r];
     if (!longEnough.count) {
@@ -802,6 +802,14 @@ static NSArray<CRXSRaw *> *CRXSPickVoice(NSArray<CRXSRaw *> *members, int voice)
     }
     NSMutableArray *keep = [NSMutableArray array];
     for (NSUInteger i = 0; i < MIN((NSUInteger)2, cl.count); i++) [keep addObjectsFromArray:CRXSPickVoice(cl[i], (int)i)];
+    // Nhóm thứ 3 (ví dụ giọng mình ở luồng được tạo lại giữa cuộc gọi): giữ nếu có tiếng nói thật và đủ dài
+    if (cl.count > 2) {
+        CRXSRaw *c = ((NSArray *)cl[2]).firstObject;
+        if (CRXSNatural(c) && c.seconds >= callSec * 0.3 && c.rms > 0.01) {
+            CRXSLog(@"  giữ thêm nhóm 2 (%.1fs, sáng=%.3f)", c.seconds, c.bright);
+            [keep addObjectsFromArray:CRXSPickVoice(cl[2], 2)];
+        }
+    }
     return CRXSExpand(keep.count ? keep : longEnough);
 }
 
@@ -979,10 +987,10 @@ static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
         CRXSMaxQualitySRC(st[i].f);
         st[i].alive = YES;
         st[i].pad = (UInt64)((r.tagMs - minTag) / 1000.0 * rate);
-        st[i].ch = r.voice >= 0 ? r.voice : (r.kind == 1 ? 1 : 0);   // giọng 0 = trái, giọng 1 = phải   // các đoạn cùng luồng chung 1 kênh   // mic = mình (trái), loa = người kia (phải)
+        st[i].ch = r.voice >= 0 ? (r.voice % 2) : (r.kind == 1 ? 1 : 0);   // giọng 0 = trái, giọng 1 = phải   // các đoạn cùng luồng chung 1 kênh   // mic = mình (trái), loa = người kia (phải)
         // Cân 2 giọng ngang nhau (tương đối, ±12dB); mức tổng chỉnh ở lượt 2
         double lv = r.voiceLevel != 0 ? r.voiceLevel : r.level90;   // các dải của cùng giọng dùng chung hệ số
-        st[i].gain = fmin(4.0, fmax(0.25, pow(10, (kTargetDb - lv) / 20)));
+        st[i].gain = fmin(4.0, fmax(1e-3, pow(10, (kTargetDb - lv) / 20)));   // có luồng nội bộ biên độ >1 (rms 5–11): phải hạ sâu, nếu không giọng kia bị ép nhỏ
         if (denoise) st[i].nr = CRXSNRCreate();
         st[i].hp = CRXSHighPass(90, rate);
         if (smooth && r.kind != 0) {
