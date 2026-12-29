@@ -257,8 +257,13 @@ static CGFloat CRXSTrayWidth(NSUInteger n) { return n ? n * kSwipeBtnW + (n + 1)
 }
 
 - (void)layoutSubviews {
+    // UITableViewCell đặt lại frame của contentView: bỏ dịch chuyển trước, đặt lại sau
+    self.contentView.transform = CGAffineTransformIdentity;
     [super layoutSubviews];
-    if (self.swipeX != 0) [self layoutTrays];
+    if (self.swipeX != 0) {
+        self.contentView.transform = CGAffineTransformMakeTranslation(self.swipeX, 0);
+        [self layoutTrays];
+    }
 }
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
