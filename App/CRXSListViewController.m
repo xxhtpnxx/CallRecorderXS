@@ -31,7 +31,7 @@ NSString *CRXSFormatSize(unsigned long long b) {
 //  [avatar▶]  Tên / số                         00:42 - 0.3 MB
 //             [icon app] →0865128887         ★ 07/12 21:13
 
-@interface CRXSRecordCell : UITableViewCell
+@interface CRXSRecordCell : UITableViewCell <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UIView *avatar;
 @property (nonatomic, strong) UIImageView *avatarIcon, *playBadge, *srcIcon, *star;
 @property (nonatomic, strong) UILabel *avatarLetter, *nameL, *subL, *metaL, *timeL;
@@ -39,6 +39,11 @@ NSString *CRXSFormatSize(unsigned long long b) {
 @property (nonatomic, strong) UIProgressView *prog;
 @property (nonatomic, copy) NSString *metaNormal;
 @property (nonatomic, copy) void (^onNumberTap)(UIView *v);   // chạm dòng số -> menu số
+// Vuốt tự vẽ: mỗi phần tử @{@"t": tiêu đề, @"i": SF symbol, @"c": UIColor, @"h": block}
+@property (nonatomic, copy) NSArray<NSDictionary *> *rightActs, *leftActs;
+@property (nonatomic, copy) void (^onSwipeOpen)(id cell);
+@property (nonatomic) CGFloat swipeX;
+- (void)closeSwipe:(BOOL)animated;
 - (void)configure:(NSDictionary *)r sources:(NSArray *)sources;
 - (void)setPlaying:(BOOL)playing;
 - (void)setActive:(BOOL)active current:(double)cur total:(double)total;
@@ -85,6 +90,9 @@ static UIColor *CRXSDirColor(BOOL outgoing) { return outgoing ? UIColor.systemGr
         _subL.textColor = UIColor.secondaryLabelColor;
         _subL.userInteractionEnabled = YES;
         [_subL addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(numberTapped)]];
+        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(swipePan:)];
+        pan.delegate = self;
+        [self addGestureRecognizer:pan];
         _metaL = [UILabel new];
         _metaL.font = [UIFont monospacedDigitSystemFontOfSize:12.5 * fs weight:UIFontWeightRegular];
         _metaL.textColor = UIColor.tertiaryLabelColor;
@@ -168,7 +176,135 @@ static UIColor *CRXSDirColor(BOOL outgoing) { return outgoing ? UIColor.systemGr
 
 - (void)numberTapped { if (self.onNumberTap) self.onNumberTap(self.subL); }
 
-- (void)prepareForReuse { [super prepareForReuse]; self.onNumberTap = nil; }
+- (void)prepareForReuse {
+    [super prepareForReuse];
+    self.onNumberTap = nil;
+    [self closeSwipe:NO];
+}
+
+#pragma mark Vuốt tự vẽ
+
+static const CGFloat kSwipeBtnW = 66, kSwipeGap = 6;
+
+static CGFloat CRXSTrayWidth(NSUInteger n) { return n ? n * kSwipeBtnW + (n + 1) * kSwipeGap : 0; }
+
+- (UIView *)trayFor:(NSArray<NSDictionary *> *)acts tag:(NSInteger)tag {
+    UIView *old = [self viewWithTag:tag];
+    [old removeFromSuperview];
+    if (!acts.count) return nil;
+    UIStackView *st = [UIStackView new];
+    st.tag = tag;
+    st.axis = UILayoutConstraintAxisHorizontal;
+    st.distribution = UIStackViewDistributionFillEqually;
+    st.spacing = kSwipeGap;
+    st.layoutMargins = UIEdgeInsetsMake(4, kSwipeGap, 4, kSwipeGap);
+    st.layoutMarginsRelativeArrangement = YES;
+    __weak typeof(self) ws = self;
+    for (NSDictionary *a in acts) {
+        UIButtonConfiguration *cf = [UIButtonConfiguration filledButtonConfiguration];
+        cf.baseBackgroundColor = a[@"c"];
+        cf.baseForegroundColor = a[@"fg"] ?: UIColor.whiteColor;
+        cf.image = [UIImage systemImageNamed:a[@"i"] withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightSemibold]];
+        cf.imagePlacement = NSDirectionalRectEdgeTop;
+        cf.imagePadding = 3;
+        cf.cornerStyle = UIButtonConfigurationCornerStyleLarge;
+        cf.contentInsets = NSDirectionalEdgeInsetsMake(4, 2, 4, 2);
+        NSAttributedString *t = [[NSAttributedString alloc] initWithString:a[@"t"] attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold]}];
+        cf.attributedTitle = [[NSAttributedString alloc] initWithAttributedString:t];
+        void (^h)(void) = a[@"h"];
+        UIButton *b = [UIButton buttonWithConfiguration:cf primaryAction:[UIAction actionWithHandler:^(UIAction *x) {
+            [[UIImpactFeedbackGenerator.alloc initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+            [ws closeSwipe:YES];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.22 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (h) h(); });
+        }]];
+        b.titleLabel.adjustsFontSizeToFitWidth = YES;
+        [st addArrangedSubview:b];
+    }
+    [self insertSubview:st belowSubview:self.contentView];
+    return st;
+}
+
+- (void)layoutTrays {
+    CGRect bb = self.bounds;
+    UIView *r = [self viewWithTag:7701], *l = [self viewWithTag:7702];
+    CGFloat wr = CRXSTrayWidth(self.rightActs.count), wl = CRXSTrayWidth(self.leftActs.count);
+    r.frame = CGRectMake(bb.size.width - wr, 0, wr, bb.size.height);
+    l.frame = CGRectMake(0, 0, wl, bb.size.height);
+    r.hidden = self.swipeX >= 0;
+    l.hidden = self.swipeX <= 0;
+}
+
+- (void)applySwipeX:(CGFloat)x {
+    self.swipeX = x;
+    self.contentView.transform = CGAffineTransformMakeTranslation(x, 0);
+    if (x != 0 && !self.contentView.backgroundColor)
+        self.contentView.backgroundColor = self.backgroundColor ?: UIColor.systemBackgroundColor;
+    [self layoutTrays];
+}
+
+- (void)closeSwipe:(BOOL)animated {
+    if (self.swipeX == 0) return;
+    void (^done)(BOOL) = ^(BOOL f) {
+        if (self.swipeX == 0) {
+            self.contentView.backgroundColor = nil;
+            [[self viewWithTag:7701] setHidden:YES];
+            [[self viewWithTag:7702] setHidden:YES];
+        }
+    };
+    if (!animated) { [self applySwipeX:0]; done(YES); return; }
+    [UIView animateWithDuration:0.25 delay:0 usingSpringWithDamping:0.9 initialSpringVelocity:0
+                        options:UIViewAnimationOptionAllowUserInteraction animations:^{ [self applySwipeX:0]; } completion:done];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (self.swipeX != 0) [self layoutTrays];
+}
+
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
+    if (![g isKindOfClass:UIPanGestureRecognizer.class] || g.view != self) return YES;
+    UITableView *tv = (UITableView *)self.superview;
+    while (tv && ![tv isKindOfClass:UITableView.class]) tv = (UITableView *)tv.superview;
+    if (tv.isEditing) return NO;
+    CGPoint v = [(UIPanGestureRecognizer *)g velocityInView:self];
+    if (fabs(v.x) < fabs(v.y) * 1.3) return NO;
+    if (self.swipeX != 0) return YES;
+    return v.x < 0 ? self.rightActs.count > 0 : self.leftActs.count > 0;
+}
+
+- (void)swipePan:(UIPanGestureRecognizer *)g {
+    static CGFloat start;
+    CGFloat wr = CRXSTrayWidth(self.rightActs.count), wl = CRXSTrayWidth(self.leftActs.count);
+    switch (g.state) {
+        case UIGestureRecognizerStateBegan:
+            start = self.swipeX;
+            if (start == 0) {
+                [self trayFor:self.rightActs tag:7701];
+                [self trayFor:self.leftActs tag:7702];
+                if (self.onSwipeOpen) self.onSwipeOpen(self);
+            }
+            break;
+        case UIGestureRecognizerStateChanged: {
+            CGFloat x = start + [g translationInView:self].x;
+            if (x < 0) x = wr ? (x < -wr ? -wr - (-wr - x) * 0.3 : x) : 0;   // vượt quá thì kéo nặng tay
+            if (x > 0) x = wl ? (x > wl ? wl + (x - wl) * 0.3 : x) : 0;
+            [self applySwipeX:x];
+            break;
+        }
+        case UIGestureRecognizerStateEnded:
+        case UIGestureRecognizerStateCancelled: {
+            CGFloat vx = [g velocityInView:self].x, x = self.swipeX, target = 0;
+            if (x < 0 && (x < -wr * 0.4 || vx < -600) && vx < 300) target = -wr;
+            else if (x > 0 && (x > wl * 0.4 || vx > 600) && vx > -300) target = wl;
+            [UIView animateWithDuration:0.3 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0
+                                options:UIViewAnimationOptionAllowUserInteraction
+                             animations:^{ [self applySwipeX:target]; }
+                             completion:^(BOOL f) { if (target == 0) [self closeSwipe:NO]; }];
+            break;
+        }
+        default: break;
+    }
+}
 
 - (void)setPlaying:(BOOL)playing {
     self.playBadge.image = [UIImage systemImageNamed:playing ? @"pause.circle.fill" : @"play.circle.fill"];
@@ -319,6 +455,8 @@ static NSString *CRXSPretty(NSString *num) {    // 0912345678 -> 0912 345 678
     if (contact && [h respondsToSelector:@selector(reload)]) ((void (*)(id, SEL))objc_msgSend)(h, @selector(reload));
 }
 @end
+
+static id CRXSBlk(void (^b)(void)) { return [b copy]; }   // khối lệnh trong NSDictionary phải nằm trên heap
 
 static void CRXSToast(UIViewController *host, NSString *msg) {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:nil message:msg preferredStyle:UIAlertControllerStyleAlert];
@@ -655,6 +793,7 @@ void CRXSShareRecord(UIViewController *host, NSDictionary *r, UIView *sourceView
 @property (nonatomic, strong) NSMutableArray<NSMutableDictionary *> *all;
 @property (nonatomic, strong) NSArray<NSString *> *sectionTitles;
 @property (nonatomic, strong) NSArray<NSArray<NSMutableDictionary *> *> *sections;
+@property (nonatomic, weak) CRXSRecordCell *openSwipeCell;
 @property (nonatomic, strong) UISearchController *search;
 @property (nonatomic, strong) UILabel *headerLabel;
 @property (nonatomic, strong) NSArray<NSMutableDictionary *> *sources;
@@ -1460,6 +1599,12 @@ static UIImage *CRXSChipIcon(UIImage *img) {
     c.playB.accessibilityIdentifier = r[rID];
     __weak typeof(self) wsn = self;
     c.onNumberTap = ^(UIView *v) { if (!wsn.editing) CRXSShowNumberActions(wsn, r, v); };
+    c.rightActs = [self swipeActsFor:r right:YES cellAt:ip];
+    c.leftActs = [self swipeActsFor:r right:NO cellAt:ip];
+    c.onSwipeOpen = ^(CRXSRecordCell *cell) {
+        if (wsn.openSwipeCell && wsn.openSwipeCell != cell) [wsn.openSwipeCell closeSwipe:YES];
+        wsn.openSwipeCell = cell;
+    };
     [c.playB removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];
     [c.playB addTarget:self action:@selector(playTapped:) forControlEvents:UIControlEventTouchUpInside];
     return c;
@@ -1531,8 +1676,25 @@ static UIImage *CRXSChipIcon(UIImage *img) {
     __weak typeof(self) ws = self;
     return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu *(NSArray *sug) {
         NSMutableArray *items = [NSMutableArray array];
-        [items addObject:[UIAction actionWithTitle:@"Thông tin số" image:[UIImage systemImageNamed:@"info.circle"]
-            identifier:nil handler:^(UIAction *a) { CRXSShowNumberActions(ws, r, nil); }]];
+        // Hàng nút tròn phía trên: Gọi lại · Zalo · Thông tin · Chia sẻ
+        NSString *pn = CRXSPhoneOf(r);
+        NSMutableArray *top = [NSMutableArray array];
+        if (pn) {
+            [top addObject:[UIAction actionWithTitle:@"Gọi lại" image:[UIImage systemImageNamed:@"phone.fill"] identifier:nil handler:^(UIAction *a) {
+                CRXSOpenURL([@"tel:" stringByAppendingString:CRXSLocal(pn)]); }]];
+            [top addObject:[UIAction actionWithTitle:@"Zalo" image:[UIImage systemImageNamed:@"bubble.left.and.bubble.right.fill"] identifier:nil handler:^(UIAction *a) {
+                CRXSOpenZalo(CRXSLocal(pn)); }]];
+        } else if (![r[rSource] isEqualToString:@"telephony"]) {
+            [top addObject:[UIAction actionWithTitle:CRXSSourceNameIn(ws.sources, r[rSource]) image:[UIImage systemImageNamed:@"bubble.left.and.bubble.right.fill"]
+                identifier:nil handler:^(UIAction *a) { CRXSOpenInApp(ws, r); }]];
+        }
+        [top addObject:[UIAction actionWithTitle:@"Thông tin" image:[UIImage systemImageNamed:@"info.circle.fill"] identifier:nil handler:^(UIAction *a) {
+            CRXSShowNumberActions(ws, r, nil); }]];
+        [top addObject:[UIAction actionWithTitle:@"Chia sẻ" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(UIAction *a) {
+            CRXSShareRecord(ws, r, [tv cellForRowAtIndexPath:ip] ?: ws.view, nil); }]];
+        UIMenu *topM = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:top];
+        if (@available(iOS 16.0, *)) topM.preferredElementSize = top.count <= 3 ? UIMenuElementSizeSmall : UIMenuElementSizeMedium;
+        [items addObject:topM];
         [items addObject:[UIAction actionWithTitle:@"Các cuộc gọi với người này" image:[UIImage systemImageNamed:@"person.crop.circle"]
             identifier:nil handler:^(UIAction *a) { [ws openPersonFor:r]; }]];
         [items addObject:[UIAction actionWithTitle:@"Nghe chi tiết" image:[UIImage systemImageNamed:@"play.circle"]
@@ -1540,17 +1702,10 @@ static UIImage *CRXSChipIcon(UIImage *img) {
                 CRXSPlayerViewController *p = [CRXSPlayerViewController new]; p.record = r;
                 [ws.navigationController pushViewController:p animated:YES];
             }]];
-        if (CRXSLooksLikePhone(r[rNumber]) || ![r[rSource] isEqualToString:@"telephony"]) {
-            NSString *t = [r[rSource] isEqualToString:@"telephony"] ? @"Gọi lại" : CRXSOpenAppTitle(r);
-            [items addObject:[UIAction actionWithTitle:t image:[UIImage systemImageNamed:@"phone.arrow.up.right"]
-                identifier:nil handler:^(UIAction *a) { CRXSOpenInApp(ws, r); }]];
-        }
         [items addObject:[UIAction actionWithTitle:CRXSLooksLikePhone(r[rNumber]) ? @"Sửa số" : @"Gắn số"
             image:[UIImage systemImageNamed:@"number"] identifier:nil handler:^(UIAction *a) {
                 CRXSAssignNumber(ws, r, ^(NSString *n) { [ws reload]; });
             }]];
-        [items addObject:[UIAction actionWithTitle:@"Chia sẻ" image:[UIImage systemImageNamed:@"square.and.arrow.up"]
-            identifier:nil handler:^(UIAction *a) { CRXSShareRecord(ws, r, [tv cellForRowAtIndexPath:ip] ?: ws.view, nil); }]];
         BOOL st = [r[rStarred] boolValue];
         [items addObject:[UIAction actionWithTitle:st ? @"Bỏ sao" : @"Gắn sao" image:[UIImage systemImageNamed:st ? @"star.slash" : @"star"]
             identifier:nil handler:^(UIAction *a) { [ws updateRecord:r key:rStarred value:@(!st)]; }]];
@@ -1569,98 +1724,64 @@ static UIImage *CRXSChipIcon(UIImage *img) {
     [self.navigationController pushViewController:p animated:YES];
 }
 
-- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
-    if (self.editing) { [self updateSelectionUI]; return; }
-    [tv deselectRowAtIndexPath:ip animated:YES];
-    CRXSPlayerViewController *p = [CRXSPlayerViewController new];
-    p.record = self.sections[ip.section][ip.row];
-    [self.navigationController pushViewController:p animated:YES];
+- (void)scrollViewWillBeginDragging:(UIScrollView *)sv {
+    [self.openSwipeCell closeSwipe:YES];
 }
 
-- (UISwipeActionsConfiguration *)tableView:(UITableView *)tv trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
-    NSDictionary *r = self.sections[ip.section][ip.row];
-    UIContextualAction *del = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"Xoá"
-        handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) { [self deleteRecords:@[r]]; done(YES); }];
-    BOOL starred = [r[rStarred] boolValue];
-    UIContextualAction *star = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:starred ? @"Bỏ sao" : @"Gắn sao"
-        handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) { [self updateRecord:r key:rStarred value:@(!starred)]; done(YES); }];
-    del.image = [UIImage systemImageNamed:@"trash.fill"];
+- (NSArray<NSDictionary *> *)swipeActsFor:(NSDictionary *)r right:(BOOL)right cellAt:(NSIndexPath *)ip {
     __weak typeof(self) ws = self;
     NSString *num = CRXSPhoneOf(r);
-    UIContextualAction *call = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
-        title:num || [r[rSource] isEqualToString:@"telephony"] ? @"Gọi" : CRXSSourceName(r[rSource])
-        handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
-            done(YES);
-            // đợi nút vuốt đóng hẳn rồi mới thao tác (đang chạy hiệu ứng thì iOS có thể bỏ qua)
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    BOOL tel = [r[rSource] isEqualToString:@"telephony"];
+    NSMutableArray *a = [NSMutableArray array];
+    if (right) {
+        if (num || !tel)
+            [a addObject:@{@"t": num ? @"Gọi" : CRXSSourceNameIn(self.sources, r[rSource]), @"i": num ? @"phone.fill" : @"bubble.left.and.bubble.right.fill",
+                           @"c": UIColor.systemGreenColor, @"h": CRXSBlk(^{
                 if (!num) { CRXSOpenInApp(ws, r); return; }
                 NSURL *u = [NSURL URLWithString:[@"tel:" stringByAppendingString:CRXSLocal(num)]];
                 [UIApplication.sharedApplication openURL:u options:@{} completionHandler:^(BOOL ok) {
                     if (!ok && ws) CRXSToast(ws, @"Không mở được cuộc gọi");
                 }];
-            });
-        }];
-    call.image = [UIImage systemImageNamed:num ? @"phone.fill" : @"bubble.left.and.bubble.right.fill"];
-    call.backgroundColor = UIColor.systemGreenColor;
-    UIContextualAction *info = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Thông tin"
-        handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
-            done(YES);
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                UIViewController *h = ws;
-                if (!h) return;
-                while (h.presentedViewController) h = h.presentedViewController;
-                CRXSShowNumberActions(h == ws ? ws : h, r, nil);
-            });
-        }];
-    info.image = [UIImage systemImageNamed:@"info.circle.fill"];
-    info.backgroundColor = UIColor.systemBlueColor;
-    // Vuốt phải -> trái: Gọi | Thông tin | Xoá (không tự chạy khi vuốt hết cỡ để tránh gọi nhầm)
-    UISwipeActionsConfiguration *cfg = (!num && [r[rSource] isEqualToString:@"telephony"])
-        ? [UISwipeActionsConfiguration configurationWithActions:@[info, del]]
-        : [UISwipeActionsConfiguration configurationWithActions:@[call, info, del]];
-    cfg.performsFirstActionWithFullSwipe = NO;
-    (void)star;
-    return cfg;
+            })}];
+        [a addObject:@{@"t": @"Thông tin", @"i": @"info.circle.fill", @"c": UIColor.systemBlueColor, @"h": CRXSBlk(^{ if (ws) CRXSShowNumberActions(ws, r, nil); })}];
+        [a addObject:@{@"t": @"Xoá", @"i": @"trash.fill", @"c": UIColor.systemRedColor, @"h": CRXSBlk(^{
+            UIAlertController *al = [UIAlertController alertControllerWithTitle:@"Xoá bản ghi này?" message:nil preferredStyle:UIAlertControllerStyleAlert];
+            [al addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+            [al addAction:[UIAlertAction actionWithTitle:@"Xoá" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) { [ws deleteRecords:@[r]]; }]];
+            [ws presentViewController:al animated:YES completion:nil];
+        })}];
+    } else {
+        [a addObject:@{@"t": @"Chia sẻ", @"i": @"square.and.arrow.up", @"c": UIColor.systemIndigoColor, @"h": CRXSBlk(^{
+            UITableViewCell *cell = [ws.tableView cellForRowAtIndexPath:ip];
+            CRXSShareRecord(ws, r, cell ?: ws.view, nil);
+        })}];
+        BOOL st = [r[rStarred] boolValue];
+        [a addObject:@{@"t": st ? @"Bỏ sao" : @"Gắn sao", @"i": st ? @"star.slash.fill" : @"star.fill", @"c": UIColor.systemYellowColor,
+                       @"fg": [UIColor colorWithRed:0.25 green:0.18 blue:0 alpha:1], @"h": CRXSBlk(^{ [ws updateRecord:r key:rStarred value:@(!st)]; })}];
+        if (!tel)
+            [a addObject:@{@"t": num ? @"Sửa số" : @"Gắn số", @"i": @"number", @"c": UIColor.systemTealColor, @"h": CRXSBlk(^{
+                CRXSAssignNumber(ws, r, ^(NSString *n) { [ws reload]; });
+            })}];
+    }
+    return a;
+}
+
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    if (self.editing) { [self updateSelectionUI]; return; }
+    [tv deselectRowAtIndexPath:ip animated:YES];
+    if (self.openSwipeCell.swipeX != 0) { [self.openSwipeCell closeSwipe:YES]; return; }
+    CRXSPlayerViewController *p = [CRXSPlayerViewController new];
+    p.record = self.sections[ip.section][ip.row];
+    [self.navigationController pushViewController:p animated:YES];
+}
+
+// Vuốt mặc định của iOS không hiện trên một số máy -> dùng vuốt tự vẽ trong CRXSRecordCell
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)tv trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
+    return [UISwipeActionsConfiguration configurationWithActions:@[]];
 }
 
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tv leadingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
-    NSDictionary *r = self.sections[ip.section][ip.row];
-    UIContextualAction *share = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Chia sẻ"
-        handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
-            done(YES);
-            dispatch_async(dispatch_get_main_queue(), ^{ CRXSShareRecord(self, r, [tv cellForRowAtIndexPath:ip] ?: self.view, nil); });
-        }];
-    share.backgroundColor = UIColor.systemBlueColor;
-    BOOL starredL = [r[rStarred] boolValue];
-    UIContextualAction *starL = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:starredL ? @"Bỏ sao" : @"Gắn sao"
-        handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) { [self updateRecord:r key:rStarred value:@(!starredL)]; done(YES); }];
-    starL.backgroundColor = UIColor.systemYellowColor;
-    NSMutableArray *acts = [NSMutableArray arrayWithObjects:share, starL, nil];
-    if (![r[rSource] isEqualToString:@"telephony"]) {
-        UIContextualAction *num = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Gắn số"
-            handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
-                done(YES);
-                dispatch_async(dispatch_get_main_queue(), ^{ CRXSAssignNumber(self, r, ^(NSString *n) { [self reload]; }); });
-            }];
-        num.backgroundColor = UIColor.systemIndigoColor;
-        UIContextualAction *open = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
-            title:CRXSSourceNameIn(self.sources, r[rSource])
-            handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) { done(YES); CRXSOpenInApp(self, r); }];
-        open.backgroundColor = UIColor.systemTealColor;
-        [acts insertObject:open atIndex:0];
-        [acts addObject:num];
-    }
-    if ([r[rSource] isEqualToString:@"telephony"] && CRXSDigits(r[rNumber]).length) {
-        UIContextualAction *call = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Gọi lại"
-            handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
-                NSURL *tel = [NSURL URLWithString:[@"tel://" stringByAppendingString:CRXSDigits(r[rNumber])]];
-                [UIApplication.sharedApplication openURL:tel options:@{} completionHandler:nil];
-                done(YES);
-            }];
-        call.backgroundColor = UIColor.systemGreenColor;
-        [acts insertObject:call atIndex:0];
-    }
-    return [UISwipeActionsConfiguration configurationWithActions:acts];
+    return [UISwipeActionsConfiguration configurationWithActions:@[]];
 }
 
 @end
