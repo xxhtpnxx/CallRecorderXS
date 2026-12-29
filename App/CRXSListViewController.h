@@ -22,3 +22,7 @@ NSString *CRXSVoipIDOf(NSDictionary *record);
 NSString *CRXSOpenAppTitle(NSDictionary *record);
 void CRXSOpenInApp(UIViewController *host, NSDictionary *record);
 void CRXSAssignNumber(UIViewController *host, NSDictionary *record, void (^done)(NSString *number));
+
+// Menu số điện thoại (giống Phone Magic): gọi, nhắn tin, Zalo theo số, sao chép, lưu danh bạ
+void CRXSShowNumberActions(UIViewController *host, NSDictionary *record, UIView *sourceView);
+NSString *CRXSPhoneOf(NSDictionary *record);
