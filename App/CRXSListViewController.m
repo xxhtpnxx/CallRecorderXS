@@ -1591,15 +1591,26 @@ static UIImage *CRXSChipIcon(UIImage *img) {
         title:num || [r[rSource] isEqualToString:@"telephony"] ? @"Gọi" : CRXSSourceName(r[rSource])
         handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
             done(YES);
-            if (num) CRXSOpenURL([@"tel://" stringByAppendingString:CRXSLocal(num)]);
-            else CRXSOpenInApp(ws, r);
+            // đợi nút vuốt đóng hẳn rồi mới thao tác (đang chạy hiệu ứng thì iOS có thể bỏ qua)
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                if (!num) { CRXSOpenInApp(ws, r); return; }
+                NSURL *u = [NSURL URLWithString:[@"tel:" stringByAppendingString:CRXSLocal(num)]];
+                [UIApplication.sharedApplication openURL:u options:@{} completionHandler:^(BOOL ok) {
+                    if (!ok && ws) CRXSToast(ws, @"Không mở được cuộc gọi");
+                }];
+            });
         }];
     call.image = [UIImage systemImageNamed:num ? @"phone.fill" : @"bubble.left.and.bubble.right.fill"];
     call.backgroundColor = UIColor.systemGreenColor;
     UIContextualAction *info = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Thông tin"
         handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
             done(YES);
-            dispatch_async(dispatch_get_main_queue(), ^{ CRXSShowNumberActions(ws, r, nil); });
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                UIViewController *h = ws;
+                if (!h) return;
+                while (h.presentedViewController) h = h.presentedViewController;
+                CRXSShowNumberActions(h == ws ? ws : h, r, nil);
+            });
         }];
     info.image = [UIImage systemImageNamed:@"info.circle.fill"];
     info.backgroundColor = UIColor.systemBlueColor;
