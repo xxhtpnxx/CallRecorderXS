@@ -1693,7 +1693,8 @@ static UIImage *CRXSChipIcon(UIImage *img) {
         [top addObject:[UIAction actionWithTitle:@"Chia sẻ" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(UIAction *a) {
             CRXSShareRecord(ws, r, [tv cellForRowAtIndexPath:ip] ?: ws.view, nil); }]];
         UIMenu *topM = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:top];
-        if (@available(iOS 16.0, *)) topM.preferredElementSize = top.count <= 3 ? UIMenuElementSizeSmall : UIMenuElementSizeMedium;
+        if ([topM respondsToSelector:NSSelectorFromString(@"setPreferredElementSize:")])   // iOS 16: hàng nút ngang
+            [topM setValue:@(top.count <= 3 ? 0 : 1) forKey:@"preferredElementSize"];
         [items addObject:topM];
         [items addObject:[UIAction actionWithTitle:@"Các cuộc gọi với người này" image:[UIImage systemImageNamed:@"person.crop.circle"]
             identifier:nil handler:^(UIAction *a) { [ws openPersonFor:r]; }]];
