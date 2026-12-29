@@ -272,11 +272,22 @@ static CGFloat CRXSTrayWidth(NSUInteger n) { return n ? n * kSwipeBtnW + (n + 1)
     return v.x < 0 ? self.rightActs.count > 0 : self.leftActs.count > 0;
 }
 
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)o {
+    return g.view == self;   // không để bộ nhận cử chỉ khác (cuộn bảng, tweak hệ thống…) giành mất cú vuốt
+}
+
+- (UITableView *)ownerTable {
+    UIView *v = self.superview;
+    while (v && ![v isKindOfClass:UITableView.class]) v = v.superview;
+    return (UITableView *)v;
+}
+
 - (void)swipePan:(UIPanGestureRecognizer *)g {
     static CGFloat start;
     CGFloat wr = CRXSTrayWidth(self.rightActs.count), wl = CRXSTrayWidth(self.leftActs.count);
     switch (g.state) {
         case UIGestureRecognizerStateBegan:
+            [self ownerTable].scrollEnabled = NO;   // khoá cuộn dọc trong lúc vuốt ngang
             start = self.swipeX;
             if (start == 0) {
                 [self trayFor:self.rightActs tag:7701];
@@ -293,6 +304,7 @@ static CGFloat CRXSTrayWidth(NSUInteger n) { return n ? n * kSwipeBtnW + (n + 1)
         }
         case UIGestureRecognizerStateEnded:
         case UIGestureRecognizerStateCancelled: {
+            [self ownerTable].scrollEnabled = YES;
             CGFloat vx = [g velocityInView:self].x, x = self.swipeX, target = 0;
             if (x < 0 && (x < -wr * 0.4 || vx < -600) && vx < 300) target = -wr;
             else if (x > 0 && (x > wl * 0.4 || vx > 600) && vx > -300) target = wl;
@@ -455,6 +467,11 @@ static NSString *CRXSPretty(NSString *num) {    // 0912345678 -> 0912 345 678
     if (contact && [h respondsToSelector:@selector(reload)]) ((void (*)(id, SEL))objc_msgSend)(h, @selector(reload));
 }
 @end
+
+static UIImage *CRXSIcon(NSString *name, UIColor *color) {   // icon màu trong menu (không bị tô trắng)
+    UIImage *im = [UIImage systemImageNamed:name];
+    return color ? [im imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal] : im;
+}
 
 static id CRXSBlk(void (^b)(void)) { return [b copy]; }   // khối lệnh trong NSDictionary phải nằm trên heap
 
@@ -840,6 +857,8 @@ static void CRXSUpdatedCB(CFNotificationCenterRef c, void *observer, CFStringRef
     [self restoreRightItems];
 
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    self.tableView.alwaysBounceHorizontal = NO;
+    self.tableView.directionalLockEnabled = YES;
 
     self.filterKey = @"all";
     [self buildHeader];
@@ -1680,37 +1699,37 @@ static UIImage *CRXSChipIcon(UIImage *img) {
         NSString *pn = CRXSPhoneOf(r);
         NSMutableArray *top = [NSMutableArray array];
         if (pn) {
-            [top addObject:[UIAction actionWithTitle:@"Gọi lại" image:[UIImage systemImageNamed:@"phone.fill"] identifier:nil handler:^(UIAction *a) {
+            [top addObject:[UIAction actionWithTitle:@"Gọi lại" image:CRXSIcon(@"phone.fill", UIColor.systemGreenColor) identifier:nil handler:^(UIAction *a) {
                 CRXSOpenURL([@"tel:" stringByAppendingString:CRXSLocal(pn)]); }]];
-            [top addObject:[UIAction actionWithTitle:@"Zalo" image:[UIImage systemImageNamed:@"bubble.left.and.bubble.right.fill"] identifier:nil handler:^(UIAction *a) {
+            [top addObject:[UIAction actionWithTitle:@"Zalo" image:CRXSIcon(@"bubble.left.and.bubble.right.fill", UIColor.systemBlueColor) identifier:nil handler:^(UIAction *a) {
                 CRXSOpenZalo(CRXSLocal(pn)); }]];
         } else if (![r[rSource] isEqualToString:@"telephony"]) {
-            [top addObject:[UIAction actionWithTitle:CRXSSourceNameIn(ws.sources, r[rSource]) image:[UIImage systemImageNamed:@"bubble.left.and.bubble.right.fill"]
+            [top addObject:[UIAction actionWithTitle:CRXSSourceNameIn(ws.sources, r[rSource]) image:CRXSIcon(@"bubble.left.and.bubble.right.fill", UIColor.systemBlueColor)
                 identifier:nil handler:^(UIAction *a) { CRXSOpenInApp(ws, r); }]];
         }
-        [top addObject:[UIAction actionWithTitle:@"Thông tin" image:[UIImage systemImageNamed:@"info.circle.fill"] identifier:nil handler:^(UIAction *a) {
+        [top addObject:[UIAction actionWithTitle:@"Thông tin" image:CRXSIcon(@"info.circle.fill", UIColor.systemCyanColor) identifier:nil handler:^(UIAction *a) {
             CRXSShowNumberActions(ws, r, nil); }]];
-        [top addObject:[UIAction actionWithTitle:@"Chia sẻ" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(UIAction *a) {
+        [top addObject:[UIAction actionWithTitle:@"Chia sẻ" image:CRXSIcon(@"square.and.arrow.up", UIColor.systemIndigoColor) identifier:nil handler:^(UIAction *a) {
             CRXSShareRecord(ws, r, [tv cellForRowAtIndexPath:ip] ?: ws.view, nil); }]];
         UIMenu *topM = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:top];
         if ([topM respondsToSelector:NSSelectorFromString(@"setPreferredElementSize:")])   // iOS 16: hàng nút ngang
             [topM setValue:@(top.count <= 3 ? 0 : 1) forKey:@"preferredElementSize"];
         [items addObject:topM];
-        [items addObject:[UIAction actionWithTitle:@"Các cuộc gọi với người này" image:[UIImage systemImageNamed:@"person.crop.circle"]
+        [items addObject:[UIAction actionWithTitle:@"Các cuộc gọi với người này" image:CRXSIcon(@"person.crop.circle.fill", UIColor.systemOrangeColor)
             identifier:nil handler:^(UIAction *a) { [ws openPersonFor:r]; }]];
-        [items addObject:[UIAction actionWithTitle:@"Nghe chi tiết" image:[UIImage systemImageNamed:@"play.circle"]
+        [items addObject:[UIAction actionWithTitle:@"Nghe chi tiết" image:CRXSIcon(@"play.circle.fill", UIColor.systemPurpleColor)
             identifier:nil handler:^(UIAction *a) {
                 CRXSPlayerViewController *p = [CRXSPlayerViewController new]; p.record = r;
                 [ws.navigationController pushViewController:p animated:YES];
             }]];
         [items addObject:[UIAction actionWithTitle:CRXSLooksLikePhone(r[rNumber]) ? @"Sửa số" : @"Gắn số"
-            image:[UIImage systemImageNamed:@"number"] identifier:nil handler:^(UIAction *a) {
+            image:CRXSIcon(@"number", UIColor.systemTealColor) identifier:nil handler:^(UIAction *a) {
                 CRXSAssignNumber(ws, r, ^(NSString *n) { [ws reload]; });
             }]];
         BOOL st = [r[rStarred] boolValue];
-        [items addObject:[UIAction actionWithTitle:st ? @"Bỏ sao" : @"Gắn sao" image:[UIImage systemImageNamed:st ? @"star.slash" : @"star"]
+        [items addObject:[UIAction actionWithTitle:st ? @"Bỏ sao" : @"Gắn sao" image:CRXSIcon(st ? @"star.slash.fill" : @"star.fill", UIColor.systemYellowColor)
             identifier:nil handler:^(UIAction *a) { [ws updateRecord:r key:rStarred value:@(!st)]; }]];
-        UIAction *del = [UIAction actionWithTitle:@"Xoá" image:[UIImage systemImageNamed:@"trash"] identifier:nil
+        UIAction *del = [UIAction actionWithTitle:@"Xoá" image:CRXSIcon(@"trash", UIColor.systemRedColor) identifier:nil
             handler:^(UIAction *a) { [ws deleteRecords:@[r]]; }];
         del.attributes = UIMenuElementAttributesDestructive;
         [items addObject:del];
@@ -1723,6 +1742,10 @@ static UIImage *CRXSChipIcon(UIImage *img) {
     p.personKey = CRXSPersonKey(r);
     p.sample = r;
     [self.navigationController pushViewController:p animated:YES];
+}
+
+- (void)scrollViewDidScroll:(UIScrollView *)sv {
+    if (sv == self.tableView && sv.contentOffset.x != 0) sv.contentOffset = CGPointMake(0, sv.contentOffset.y);
 }
 
 - (void)scrollViewWillBeginDragging:(UIScrollView *)sv {
