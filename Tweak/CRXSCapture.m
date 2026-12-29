@@ -72,7 +72,7 @@ static NSString *CRXSPickOutDir(void) {
 static BOOL CRXSFormatUsable(const AudioStreamBasicDescription *f) {
     return f->mFormatID == kAudioFormatLinearPCM && f->mSampleRate >= 4000 &&
            f->mSampleRate <= 192000 && f->mChannelsPerFrame >= 1 &&
-           f->mChannelsPerFrame <= 2 && f->mBytesPerFrame > 0;
+           f->mChannelsPerFrame <= 8 && f->mBytesPerFrame > 0;
 }
 
 static BOOL CRXSUnitIsIO(AudioUnit unit) {
@@ -176,7 +176,7 @@ static void CRXSWrite(void *obj, CRXSKind kind, const AudioStreamBasicDescriptio
                       UInt32 frames, const AudioBufferList *abl) {
     if (!CRXSIsRecording() || !obj || !abl || frames == 0 || abl->mNumberBuffers == 0 ||
         !abl->mBuffers[0].mData) return;
-    uintptr_t key = ((uintptr_t)obj) | (uintptr_t)kind;   // con trỏ căn 16 byte, 2 bit thấp rảnh
+    uintptr_t key = ((uintptr_t)obj) | (uintptr_t)kind;   // con trỏ căn 16 byte, 4 bit thấp rảnh
 
     int freeIdx = -1;
     for (int i = 0; i < kMaxSlots; i++) {
@@ -217,7 +217,7 @@ void CRXSUnitDisposed(void *unit) {
     for (int i = 0; i < kMaxSlots; i++) {
         CRXSSlot *s = &gSlots[i];
         uintptr_t k = atomic_load(&s->key);
-        if (!k || (k & ~(uintptr_t)3) != (uintptr_t)unit) continue;
+        if (!k || (k & ~(uintptr_t)15) != (uintptr_t)unit) continue;
         int st = atomic_load(&s->state);
         if (st == kSlotReady) {
             int expected = kSlotReady;
@@ -241,6 +241,29 @@ void CRXSUnitDisposed(void *unit) {
 
 void CRXSCaptureUnit(AudioUnit unit, CRXSKind kind, UInt32 frames, const AudioBufferList *abl) {
     CRXSWrite((void *)unit, kind, NULL, frames, abl);
+}
+
+#pragma mark - IOProc thiết bị (giống cách AudioRecorder: lấy tiếng ở tầng phần cứng)
+
+void CRXSCaptureDevice(void *obj, CRXSKind kind, double rate, const AudioBufferList *abl) {
+    if (!abl || abl->mNumberBuffers == 0 || !abl->mBuffers[0].mData || rate < 4000) return;
+    UInt32 ch = abl->mBuffers[0].mNumberChannels ?: 1;
+    UInt32 frames = abl->mBuffers[0].mDataByteSize / (4 * ch);
+    if (!frames) return;
+    // Bộ đệm IOProc của HAL luôn là Float32 xen kẽ theo từng bộ đệm; chỉ lấy bộ đệm đầu
+    AudioStreamBasicDescription f = {0};
+    f.mSampleRate = rate;
+    f.mFormatID = kAudioFormatLinearPCM;
+    f.mFormatFlags = kLinearPCMFormatFlagIsFloat | kLinearPCMFormatFlagIsPacked;
+    f.mChannelsPerFrame = ch;
+    f.mBitsPerChannel = 32;
+    f.mBytesPerFrame = 4 * ch;
+    f.mBytesPerPacket = 4 * ch;
+    f.mFramesPerPacket = 1;
+    AudioBufferList one;
+    one.mNumberBuffers = 1;
+    one.mBuffers[0] = abl->mBuffers[0];
+    CRXSWrite(obj, kind, &f, frames, &one);
 }
 
 #pragma mark - AudioConverter (daemon)

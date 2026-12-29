@@ -36,6 +36,7 @@
 #define kDebugKeepRaw     @"debugKeepRaw"     // giữ file thô để dò lỗi
 #define kAppLock          @"appLock"          // Face ID khi mở app
 #define kSmartFilter      @"smartFilter"      // lọc luồng im lặng/ngắn khi trộn
+#define kDeviceIO         @"deviceIO"         // bắt ở tầng IOProc thiết bị (mic/loa thật)
 #define kDaemonHooks      @"daemonHooks"      // bitmask: 1 AudioUnit IO, 2 AudioUnitProcess, 4 AudioConverter
 #define kSources         @"sources"          // [{id, name, on}] — mục nguồn, có thể thêm app
 #define kFontSize        @"fontSize"         // 0 nhỏ, 1 vừa, 2 lớn, 3 rất lớn

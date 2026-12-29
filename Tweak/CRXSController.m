@@ -777,6 +777,28 @@ static NSArray<CRXSRaw *> *CRXSPickVoice(NSArray<CRXSRaw *> *members, int voice)
         return cl;
     };
 
+    // 0) Tầng phần cứng (k4 = micro thật, k5 = loa thật) — tiếng đủ dải, trong nhất (cách của AudioRecorder)
+    {
+        CRXSRaw *dIn = nil, *dOut = nil;
+        double wIn = 0, wOut = 0;
+        for (CRXSRaw *r in audible) {
+            if (r.seconds < MAX(1.0, callSec * 0.3)) continue;
+            double w = r.seconds * sqrt(r.rms) * (CRXSNatural(r) ? 1.0 : 0.2);
+            if (r.kind == 4 && w > wIn) { wIn = w; dIn = r; }
+            if (r.kind == 5 && w > wOut) { wOut = w; dOut = r; }
+        }
+        if (dIn && dOut) {
+            CRXSLog(@"  dùng tầng phần cứng: mic sáng=%.3f, loa sáng=%.3f", dIn.bright, dOut.bright);
+            dIn.voice = 0; dIn.voiceLevel = 0;
+            dOut.voice = 1; dOut.voiceLevel = 0;
+            return CRXSExpand(@[dIn, dOut]);
+        }
+        if (dIn || dOut) CRXSLog(@"  tầng phần cứng chỉ có %@, bỏ qua", dIn ? @"mic" : @"loa");
+        NSPredicate *notDev = [NSPredicate predicateWithBlock:^BOOL(CRXSRaw *r, id b) { return r.kind != 4 && r.kind != 5; }];
+        [audible filterUsingPredicate:notDev];
+        [longEnough filterUsingPredicate:notDev];
+    }
+
     // 1) Có luồng mic (k0, app VoIP): giọng mình = mic; giọng bên kia = nhóm tốt nhất trong các luồng còn lại
     CRXSRaw *mic = nil;
     for (CRXSRaw *r in [audible sortedArrayUsingComparator:byWeight]) {
@@ -993,7 +1015,7 @@ static void CRXSMaxQualitySRC(ExtAudioFileRef f) {
         st[i].gain = fmin(4.0, fmax(1e-3, pow(10, (kTargetDb - lv) / 20)));   // có luồng nội bộ biên độ >1 (rms 5–11): phải hạ sâu, nếu không giọng kia bị ép nhỏ
         if (denoise) st[i].nr = CRXSNRCreate();
         st[i].hp = CRXSHighPass(90, rate);
-        if (smooth && r.kind != 0) {
+        if (smooth && r.kind != 0 && r.kind != 4) {
             AudioStreamBasicDescription src = {0}; UInt32 sz = sizeof(src);
             ExtAudioFileGetProperty(st[i].f, kExtAudioFileProperty_FileDataFormat, &sz, &src);
             double srcRate = src.mSampleRate > 0 ? src.mSampleRate : rate;
