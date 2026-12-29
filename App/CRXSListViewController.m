@@ -1584,8 +1584,32 @@ static UIImage *CRXSChipIcon(UIImage *img) {
     BOOL starred = [r[rStarred] boolValue];
     UIContextualAction *star = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:starred ? @"Bỏ sao" : @"Gắn sao"
         handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) { [self updateRecord:r key:rStarred value:@(!starred)]; done(YES); }];
-    star.backgroundColor = UIColor.systemYellowColor;
-    return [UISwipeActionsConfiguration configurationWithActions:@[del, star]];
+    del.image = [UIImage systemImageNamed:@"trash.fill"];
+    __weak typeof(self) ws = self;
+    NSString *num = CRXSPhoneOf(r);
+    UIContextualAction *call = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+        title:num || [r[rSource] isEqualToString:@"telephony"] ? @"Gọi" : CRXSSourceName(r[rSource])
+        handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+            done(YES);
+            if (num) CRXSOpenURL([@"tel://" stringByAppendingString:CRXSLocal(num)]);
+            else CRXSOpenInApp(ws, r);
+        }];
+    call.image = [UIImage systemImageNamed:num ? @"phone.fill" : @"bubble.left.and.bubble.right.fill"];
+    call.backgroundColor = UIColor.systemGreenColor;
+    UIContextualAction *info = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Thông tin"
+        handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+            done(YES);
+            dispatch_async(dispatch_get_main_queue(), ^{ CRXSShowNumberActions(ws, r, nil); });
+        }];
+    info.image = [UIImage systemImageNamed:@"info.circle.fill"];
+    info.backgroundColor = UIColor.systemBlueColor;
+    // Vuốt phải -> trái: Gọi | Thông tin | Xoá (không tự chạy khi vuốt hết cỡ để tránh gọi nhầm)
+    UISwipeActionsConfiguration *cfg = (!num && [r[rSource] isEqualToString:@"telephony"])
+        ? [UISwipeActionsConfiguration configurationWithActions:@[info, del]]
+        : [UISwipeActionsConfiguration configurationWithActions:@[call, info, del]];
+    cfg.performsFirstActionWithFullSwipe = NO;
+    (void)star;
+    return cfg;
 }
 
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tv leadingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
@@ -1596,7 +1620,11 @@ static UIImage *CRXSChipIcon(UIImage *img) {
             dispatch_async(dispatch_get_main_queue(), ^{ CRXSShareRecord(self, r, [tv cellForRowAtIndexPath:ip] ?: self.view, nil); });
         }];
     share.backgroundColor = UIColor.systemBlueColor;
-    NSMutableArray *acts = [NSMutableArray arrayWithObject:share];
+    BOOL starredL = [r[rStarred] boolValue];
+    UIContextualAction *starL = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:starredL ? @"Bỏ sao" : @"Gắn sao"
+        handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) { [self updateRecord:r key:rStarred value:@(!starredL)]; done(YES); }];
+    starL.backgroundColor = UIColor.systemYellowColor;
+    NSMutableArray *acts = [NSMutableArray arrayWithObjects:share, starL, nil];
     if (![r[rSource] isEqualToString:@"telephony"]) {
         UIContextualAction *num = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Gắn số"
             handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
