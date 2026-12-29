@@ -100,6 +100,7 @@ jobs:
           mkdir -p /tmp/logs
           { echo "===== SETUP ====="; cat "$LOG" 2>/dev/null; echo "===== BUILD ====="; cat src/build.log 2>/dev/null || echo "no build.log"; } > /tmp/logs/build.log
           echo "${{ job.status }} run=${{ github.run_number }} sha=${{ github.sha }}" > /tmp/logs/STATUS
+          cp src/packages/*.deb /tmp/logs/ 2>/dev/null || true
           cd /tmp/logs && git init -q -b ci-logs
           git config user.name ci; git config user.email ci@users.noreply.github.com
           git add -A && git commit -qm "log ${{ github.run_number }}"
