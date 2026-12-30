@@ -203,24 +203,42 @@ static CGFloat CRXSTrayWidth(NSUInteger n) { return n ? n * kSwipeBtnW + (n - 1)
     st.layoutMarginsRelativeArrangement = YES;
     __weak typeof(self) ws = self;
     for (NSDictionary *a in acts) {
-        UIButtonConfiguration *cf = [UIButtonConfiguration filledButtonConfiguration];
-        cf.baseBackgroundColor = a[@"c"];
-        cf.baseForegroundColor = a[@"fg"] ?: UIColor.whiteColor;
-        cf.image = [UIImage systemImageNamed:a[@"i"] withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightSemibold]];
-        cf.imagePlacement = NSDirectionalRectEdgeTop;
-        cf.imagePadding = 3;
-        cf.cornerStyle = UIButtonConfigurationCornerStyleMedium;
-        cf.contentInsets = NSDirectionalEdgeInsetsMake(2, 1, 2, 1);
-        cf.titleLineBreakMode = NSLineBreakByClipping;
-        NSAttributedString *t = [[NSAttributedString alloc] initWithString:a[@"t"] attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:10 weight:UIFontWeightSemibold]}];
-        cf.attributedTitle = [[NSAttributedString alloc] initWithAttributedString:t];
+        // Tự dựng: icon + chữ cố định cỡ, căn giữa tuyệt đối (không theo cỡ chữ hệ thống)
         void (^h)(void) = a[@"h"];
-        UIButton *b = [UIButton buttonWithConfiguration:cf primaryAction:[UIAction actionWithHandler:^(UIAction *x) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom primaryAction:[UIAction actionWithHandler:^(UIAction *x) {
             [[UIImpactFeedbackGenerator.alloc initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
             [ws closeSwipe:YES];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.22 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (h) h(); });
         }]];
-        b.titleLabel.adjustsFontSizeToFitWidth = YES;
+        b.backgroundColor = a[@"c"];
+        b.layer.cornerRadius = 10;
+        b.layer.cornerCurve = kCACornerCurveContinuous;
+        UIColor *fg = a[@"fg"] ?: UIColor.whiteColor;
+        UIImageView *iv = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:a[@"i"]
+            withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightSemibold scale:UIImageSymbolScaleMedium]]];
+        iv.tintColor = fg;
+        iv.contentMode = UIViewContentModeCenter;
+        UILabel *tl = [UILabel new];
+        tl.text = a[@"t"];
+        tl.font = [UIFont systemFontOfSize:10 weight:UIFontWeightSemibold];
+        tl.adjustsFontForContentSizeCategory = NO;
+        tl.textColor = fg;
+        tl.textAlignment = NSTextAlignmentCenter;
+        tl.adjustsFontSizeToFitWidth = YES;
+        tl.minimumScaleFactor = 0.7;
+        UIStackView *col = [[UIStackView alloc] initWithArrangedSubviews:@[iv, tl]];
+        col.axis = UILayoutConstraintAxisVertical;
+        col.alignment = UIStackViewAlignmentCenter;
+        col.spacing = 3;
+        col.userInteractionEnabled = NO;
+        col.translatesAutoresizingMaskIntoConstraints = NO;
+        [b addSubview:col];
+        [NSLayoutConstraint activateConstraints:@[
+            [iv.heightAnchor constraintEqualToConstant:18],
+            [col.centerXAnchor constraintEqualToAnchor:b.centerXAnchor],
+            [col.centerYAnchor constraintEqualToAnchor:b.centerYAnchor],
+            [col.leadingAnchor constraintGreaterThanOrEqualToAnchor:b.leadingAnchor constant:2],
+            [col.trailingAnchor constraintLessThanOrEqualToAnchor:b.trailingAnchor constant:-2]]];
         [st addArrangedSubview:b];
     }
     [self insertSubview:st belowSubview:self.contentView];
