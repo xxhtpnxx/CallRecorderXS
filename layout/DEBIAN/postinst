@@ -5,6 +5,8 @@ chmod -R 0755 /var/mobile/Library/CallRecorderXS
 # Cho app tự thêm bundle vào filter khi bấm "+"
 chmod 0666 /var/jb/Library/MobileSubstrate/DynamicLibraries/CallRecorderXS.plist 2>/dev/null || true
 /var/jb/usr/bin/uicache -p /var/jb/Applications/CRXSApp.app >/dev/null 2>&1 || true
+# Tắt app đang chạy để lần mở sau dùng giao diện mới
+killall -9 CRXSApp >/dev/null 2>&1 || /var/jb/usr/bin/killall -9 CRXSApp >/dev/null 2>&1 || true
 # Nạp code mới vào dịch vụ âm thanh (ghi cuộc gọi SIM). Respring không khởi động lại các dịch vụ này.
 killall -9 mediaserverd audiomxd >/dev/null 2>&1 || /var/jb/usr/bin/killall -9 mediaserverd audiomxd >/dev/null 2>&1 || true
 exit 0
