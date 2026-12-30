@@ -182,116 +182,109 @@ static UIColor *CRXSDirColor(BOOL outgoing) { return outgoing ? UIColor.systemGr
     [self closeSwipe:NO];
 }
 
-#pragma mark Vuốt tự vẽ
+#pragma mark Vuốt: 3 nút tròn hiện đè lên phần giờ bên phải, tên/số vẫn hiện
 
-static const CGFloat kSwipeBtnW = 54, kSwipeGap = 6, kSwipeEdge = 12, kSwipeVPad = 8;
+static const CGFloat kOvBtn = 38, kOvGap = 8, kOvEdge = 12, kOvFade = 26, kOvDist = 90;
 
-static CGFloat CRXSTrayWidth(NSUInteger n) { return n ? n * kSwipeBtnW + (n - 1) * kSwipeGap + kSwipeEdge + kSwipeGap : 0; }
+- (UIView *)overlay { return [self.contentView viewWithTag:7701]; }
 
-- (UIView *)trayFor:(NSArray<NSDictionary *> *)acts tag:(NSInteger)tag {
-    UIView *old = [self viewWithTag:tag];
-    [old removeFromSuperview];
-    if (!acts.count) return nil;
-    UIStackView *st = [UIStackView new];
-    st.tag = tag;
-    st.axis = UILayoutConstraintAxisHorizontal;
-    st.distribution = UIStackViewDistributionFillEqually;
-    st.spacing = kSwipeGap;
-    // bên phải: chừa lề phải bằng lề nội dung; bên trái: chừa lề trái
-    st.layoutMargins = tag == 7701 ? UIEdgeInsetsMake(kSwipeVPad, kSwipeGap, kSwipeVPad, kSwipeEdge)
-                                   : UIEdgeInsetsMake(kSwipeVPad, kSwipeEdge, kSwipeVPad, kSwipeGap);
-    st.layoutMarginsRelativeArrangement = YES;
+- (void)buildOverlay:(NSArray<NSDictionary *> *)acts {
+    [[self overlay] removeFromSuperview];
+    if (!acts.count) return;
+    UIView *ov = [UIView new];
+    ov.tag = 7701;
+    ov.clipsToBounds = NO;
+    // nền tối mờ dần sang trái để che giờ/thời lượng
+    UIColor *bg = self.backgroundColor ?: UIColor.systemBackgroundColor;
+    bg = [bg resolvedColorWithTraitCollection:self.traitCollection];
+    CAGradientLayer *gl = [CAGradientLayer layer];
+    gl.name = @"fade";
+    gl.colors = @[(id)[bg colorWithAlphaComponent:0].CGColor, (id)bg.CGColor, (id)bg.CGColor];
+    gl.startPoint = CGPointMake(0, 0.5);
+    gl.endPoint = CGPointMake(1, 0.5);
+    [ov.layer addSublayer:gl];
     __weak typeof(self) ws = self;
     for (NSDictionary *a in acts) {
-        // Tự dựng: icon + chữ cố định cỡ, căn giữa tuyệt đối (không theo cỡ chữ hệ thống)
         void (^h)(void) = a[@"h"];
         UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom primaryAction:[UIAction actionWithHandler:^(UIAction *x) {
             [[UIImpactFeedbackGenerator.alloc initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
             [ws closeSwipe:YES];
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.22 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (h) h(); });
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (h) h(); });
         }]];
         b.backgroundColor = a[@"c"];
-        b.layer.cornerRadius = 10;
-        b.layer.cornerCurve = kCACornerCurveContinuous;
-        UIColor *fg = a[@"fg"] ?: UIColor.whiteColor;
-        UIImageView *iv = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:a[@"i"]
-            withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightSemibold scale:UIImageSymbolScaleMedium]]];
-        iv.tintColor = fg;
-        iv.contentMode = UIViewContentModeCenter;
-        UILabel *tl = [UILabel new];
-        tl.text = a[@"t"];
-        tl.font = [UIFont systemFontOfSize:10 weight:UIFontWeightSemibold];
-        tl.adjustsFontForContentSizeCategory = NO;
-        tl.textColor = fg;
-        tl.textAlignment = NSTextAlignmentCenter;
-        tl.adjustsFontSizeToFitWidth = YES;
-        tl.minimumScaleFactor = 0.7;
-        UIStackView *col = [[UIStackView alloc] initWithArrangedSubviews:@[iv, tl]];
-        col.axis = UILayoutConstraintAxisVertical;
-        col.alignment = UIStackViewAlignmentCenter;
-        col.spacing = 3;
-        col.userInteractionEnabled = NO;
-        col.translatesAutoresizingMaskIntoConstraints = NO;
-        [b addSubview:col];
-        [NSLayoutConstraint activateConstraints:@[
-            [iv.heightAnchor constraintEqualToConstant:18],
-            [col.centerXAnchor constraintEqualToAnchor:b.centerXAnchor],
-            [col.centerYAnchor constraintEqualToAnchor:b.centerYAnchor],
-            [col.leadingAnchor constraintGreaterThanOrEqualToAnchor:b.leadingAnchor constant:2],
-            [col.trailingAnchor constraintLessThanOrEqualToAnchor:b.trailingAnchor constant:-2]]];
-        [st addArrangedSubview:b];
+        b.layer.cornerRadius = kOvBtn / 2;
+        [b setImage:[UIImage systemImageNamed:a[@"i"] withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold]]
+           forState:UIControlStateNormal];
+        b.tintColor = a[@"fg"] ?: UIColor.whiteColor;
+        b.accessibilityLabel = a[@"t"];
+        [ov addSubview:b];
     }
-    [self insertSubview:st belowSubview:self.contentView];
-    return st;
+    [self.contentView addSubview:ov];
+    [self layoutOverlay];
 }
 
-- (void)layoutTrays {
-    CGRect bb = self.bounds;
-    UIView *r = [self viewWithTag:7701], *l = [self viewWithTag:7702];
-    CGFloat wr = CRXSTrayWidth(self.rightActs.count), wl = CRXSTrayWidth(self.leftActs.count);
-    r.frame = CGRectMake(bb.size.width - wr, 0, wr, bb.size.height);
-    l.frame = CGRectMake(0, 0, wl, bb.size.height);
-    r.hidden = self.swipeX >= 0;
-    l.hidden = self.swipeX <= 0;
+- (void)layoutOverlay {
+    UIView *ov = [self overlay];
+    if (!ov) return;
+    CGRect cb = self.contentView.bounds;
+    NSUInteger n = 0;
+    for (UIView *v in ov.subviews) if ([v isKindOfClass:UIButton.class]) n++;
+    CGFloat w = n * kOvBtn + (n - 1) * kOvGap + kOvEdge + kOvFade;
+    ov.frame = CGRectMake(cb.size.width - w, 0, w, cb.size.height);
+    for (CALayer *l in ov.layer.sublayers) if ([l.name isEqualToString:@"fade"]) {
+        l.frame = ov.bounds;
+        ((CAGradientLayer *)l).locations = @[@0, @(kOvFade / w), @1];
+    }
+    CGFloat x = kOvFade;
+    for (UIView *v in ov.subviews) {
+        if (![v isKindOfClass:UIButton.class]) continue;
+        v.bounds = CGRectMake(0, 0, kOvBtn, kOvBtn);
+        v.center = CGPointMake(x + kOvBtn / 2, cb.size.height / 2);
+        x += kOvBtn + kOvGap;
+    }
 }
 
-- (void)applySwipeX:(CGFloat)x {
-    self.swipeX = x;
-    self.contentView.transform = CGAffineTransformMakeTranslation(x, 0);
-    if (x != 0 && !self.contentView.backgroundColor)
-        self.contentView.backgroundColor = self.backgroundColor ?: UIColor.systemBackgroundColor;
-    [self layoutTrays];
+// p: 0 = ẩn, 1 = hiện hẳn
+- (void)applySwipeX:(CGFloat)p {
+    p = MAX(0, MIN(1.15, p));
+    self.swipeX = p;
+    UIView *ov = [self overlay];
+    CGFloat q = MIN(1, p);
+    ov.hidden = p <= 0;
+    ov.alpha = q;
+    ov.transform = CGAffineTransformMakeTranslation((1 - q) * 30, 0);
+    NSUInteger i = 0;
+    for (UIView *v in ov.subviews) {
+        if (![v isKindOfClass:UIButton.class]) continue;
+        CGFloat k = MAX(0, MIN(1, q * 1.3 - i * 0.12));   // nút bật lần lượt
+        CGFloat sc = 0.55 + 0.45 * k + (p > 1 ? (p - 1) * 0.6 : 0);
+        v.transform = CGAffineTransformMakeScale(sc, sc);
+        i++;
+    }
+    self.metaL.alpha = self.timeL.alpha = 1 - q;
 }
 
 - (void)closeSwipe:(BOOL)animated {
     if (self.swipeX == 0) return;
-    void (^done)(BOOL) = ^(BOOL f) {
-        if (self.swipeX == 0) {
-            self.contentView.backgroundColor = nil;
-            [[self viewWithTag:7701] setHidden:YES];
-            [[self viewWithTag:7702] setHidden:YES];
-        }
-    };
+    void (^done)(BOOL) = ^(BOOL f) { if (self.swipeX == 0) [[self overlay] removeFromSuperview]; };
     if (!animated) { [self applySwipeX:0]; done(YES); return; }
-    [UIView animateWithDuration:0.25 delay:0 usingSpringWithDamping:0.9 initialSpringVelocity:0
-                        options:UIViewAnimationOptionAllowUserInteraction animations:^{ [self applySwipeX:0]; } completion:done];
+    [UIView animateWithDuration:0.22 delay:0 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
+                     animations:^{ [self applySwipeX:0]; } completion:done];
+}
+
+- (void)openSwipe {
+    [UIView animateWithDuration:0.4 delay:0 usingSpringWithDamping:0.62 initialSpringVelocity:0.4
+                        options:UIViewAnimationOptionAllowUserInteraction animations:^{ [self applySwipeX:1]; } completion:nil];
 }
 
 - (void)layoutSubviews {
-    // UITableViewCell đặt lại frame của contentView: bỏ dịch chuyển trước, đặt lại sau
-    self.contentView.transform = CGAffineTransformIdentity;
     [super layoutSubviews];
-    if (self.swipeX != 0) {
-        self.contentView.transform = CGAffineTransformMakeTranslation(self.swipeX, 0);
-        [self layoutTrays];
-    }
+    if (self.swipeX != 0) [self layoutOverlay];
 }
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
     if (![g isKindOfClass:UIPanGestureRecognizer.class] || g.view != self) return YES;
-    UITableView *tv = (UITableView *)self.superview;
-    while (tv && ![tv isKindOfClass:UITableView.class]) tv = (UITableView *)tv.superview;
-    if (tv.isEditing) return NO;
+    if ([self ownerTable].isEditing) return NO;
     CGPoint v = [(UIPanGestureRecognizer *)g velocityInView:self];
     if (fabs(v.x) < fabs(v.y) * 1.3) return NO;
     if (self.swipeX != 0) return YES;
@@ -310,34 +303,31 @@ static CGFloat CRXSTrayWidth(NSUInteger n) { return n ? n * kSwipeBtnW + (n - 1)
 
 - (void)swipePan:(UIPanGestureRecognizer *)g {
     static CGFloat start;
-    CGFloat wr = CRXSTrayWidth(self.rightActs.count), wl = CRXSTrayWidth(self.leftActs.count);
+    static int dir;   // -1: vuốt trái (nút chính), +1: vuốt phải (chia sẻ/sao)
+    CGFloat tx = [g translationInView:self].x;
     switch (g.state) {
         case UIGestureRecognizerStateBegan:
             [self ownerTable].scrollEnabled = NO;   // khoá cuộn dọc trong lúc vuốt ngang
             start = self.swipeX;
             if (start == 0) {
-                [self trayFor:self.rightActs tag:7701];
-                [self trayFor:self.leftActs tag:7702];
+                dir = [g velocityInView:self].x < 0 ? -1 : 1;
+                [self buildOverlay:dir < 0 ? self.rightActs : self.leftActs];
                 if (self.onSwipeOpen) self.onSwipeOpen(self);
             }
             break;
         case UIGestureRecognizerStateChanged: {
-            CGFloat x = start + [g translationInView:self].x;
-            if (x < 0) x = wr ? (x < -wr ? -wr - (-wr - x) * 0.3 : x) : 0;   // vượt quá thì kéo nặng tay
-            if (x > 0) x = wl ? (x > wl ? wl + (x - wl) * 0.3 : x) : 0;
-            [self applySwipeX:x];
+            CGFloat p = start == 0 ? (dir < 0 ? -tx : tx) / kOvDist     // đang mở dần
+                                   : 1 - (dir < 0 ? tx : -tx) / kOvDist; // đang đóng dần
+            [self applySwipeX:MAX(p, 0.0001)];
             break;
         }
         case UIGestureRecognizerStateEnded:
         case UIGestureRecognizerStateCancelled: {
             [self ownerTable].scrollEnabled = YES;
-            CGFloat vx = [g velocityInView:self].x, x = self.swipeX, target = 0;
-            if (x < 0 && (x < -wr * 0.4 || vx < -600) && vx < 300) target = -wr;
-            else if (x > 0 && (x > wl * 0.4 || vx > 600) && vx > -300) target = wl;
-            [UIView animateWithDuration:0.3 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0
-                                options:UIViewAnimationOptionAllowUserInteraction
-                             animations:^{ [self applySwipeX:target]; }
-                             completion:^(BOOL f) { if (target == 0) [self closeSwipe:NO]; }];
+            CGFloat vx = [g velocityInView:self].x * (dir < 0 ? -1 : 1);   // >0 = hướng mở
+            BOOL open = (self.swipeX > 0.45 && vx > -300) || vx > 600;
+            if (g.state == UIGestureRecognizerStateCancelled) open = start != 0;
+            if (open) [self openSwipe]; else [self closeSwipe:YES];
             break;
         }
         default: break;
@@ -851,6 +841,7 @@ void CRXSShareRecord(UIViewController *host, NSDictionary *r, UIView *sourceView
 @property (nonatomic, strong) UIView *divider;                 // kẻ ngăn hàng app với phần dưới
 @property (nonatomic, strong) NSArray<UIButton *> *dirBtns;    // Tất cả | Gọi đi | Gọi đến
 @property (nonatomic, strong) NSArray<UIButton *> *timeBtns;   // Ngày | Tháng | Năm | Hôm nay
+@property (nonatomic, strong) UIButton *clearTimeBtn;            // ✕ bỏ lọc thời gian (chỉ hiện khi đang lọc)
 @property (nonatomic, strong) UIButton *selAllBtn;             // chế độ chọn: Chọn tất cả
 @property (nonatomic, strong) UILabel *selCountL;
 @property (nonatomic, strong) UILabel *selHintL;
@@ -1038,6 +1029,19 @@ static void CRXSStyleSquare(UIButton *b, NSString *title, NSString *symbol, UICo
 
     self.dirBtns = [self makeButtons:3 action:@selector(dirTapped:)];
     self.timeBtns = [self makeButtons:4 action:@selector(timeTapped:)];
+    __weak typeof(self) wsc = self;
+    self.clearTimeBtn = [UIButton buttonWithType:UIButtonTypeSystem primaryAction:[UIAction actionWithHandler:^(UIAction *x) {
+        [[UIImpactFeedbackGenerator.alloc initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+        [wsc applyRangeFrom:nil to:nil kind:0 title:nil];
+    }]];
+    [self.clearTimeBtn setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:
+        [UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightBold]] forState:UIControlStateNormal];
+    self.clearTimeBtn.tintColor = UIColor.systemRedColor;
+    self.clearTimeBtn.backgroundColor = [UIColor.systemRedColor colorWithAlphaComponent:0.18];
+    self.clearTimeBtn.layer.cornerCurve = kCACornerCurveContinuous;
+    self.clearTimeBtn.accessibilityLabel = @"Bỏ lọc ngày";
+    self.clearTimeBtn.hidden = YES;
+    [self.headerView addSubview:self.clearTimeBtn];
 
     self.searchBar = [UISearchBar new];
     self.searchBar.searchBarStyle = UISearchBarStyleMinimal;
@@ -1109,6 +1113,7 @@ static void CRXSStyleSquare(UIButton *b, NSString *title, NSString *symbol, UICo
     BOOL edit = self.editing;
     for (UIView *v in self.dirBtns) v.hidden = edit;
     for (UIView *v in self.timeBtns) v.hidden = edit;
+    if (edit) self.clearTimeBtn.hidden = YES;
     self.searchBar.hidden = edit;
     for (UIView *v in self.selBtns) v.hidden = !edit;
     self.selAllBtn.hidden = self.selCountL.hidden = self.selHintL.hidden = !edit;
@@ -1123,7 +1128,18 @@ static void CRXSStyleSquare(UIButton *b, NSString *title, NSString *symbol, UICo
     };
     if (!edit) {
         rowOf(self.dirBtns, y);  y += rowH + gap;
-        rowOf(self.timeBtns, y); y += rowH + 2;
+        if (self.rangeStart) {
+            // Đang lọc: thu hẹp 4 nút, thêm nút ✕ ở cuối hàng
+            CGFloat cw = floor((inner - rowH - gap * 4) / 4);
+            for (NSUInteger i = 0; i < self.timeBtns.count; i++) self.timeBtns[i].frame = CGRectMake(12 + i * (cw + gap), y, cw, rowH);
+            self.clearTimeBtn.frame = CGRectMake(12 + inner - rowH, y, rowH, rowH);
+            self.clearTimeBtn.layer.cornerRadius = 8;
+            self.clearTimeBtn.hidden = NO;
+        } else {
+            rowOf(self.timeBtns, y);
+            self.clearTimeBtn.hidden = YES;
+        }
+        y += rowH + 2;
         self.searchBar.frame = CGRectMake(4, y, W - 8, 44);
         y += 44 + 2;
     } else {
@@ -1175,6 +1191,7 @@ static void CRXSStyleSquare(UIButton *b, NSString *title, NSString *symbol, UICo
     self.rangeTitle = start ? title : nil;
     [self restoreRightItems];
     [self refreshFilterButtons];
+    [self layoutHeader];
     [self applyFilter];
     if (start && self.sections.count)
         [self.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]
