@@ -184,9 +184,9 @@ static UIColor *CRXSDirColor(BOOL outgoing) { return outgoing ? UIColor.systemGr
 
 #pragma mark Vuốt tự vẽ
 
-static const CGFloat kSwipeBtnW = 66, kSwipeGap = 6;
+static const CGFloat kSwipeBtnW = 54, kSwipeGap = 6, kSwipeEdge = 12, kSwipeVPad = 8;
 
-static CGFloat CRXSTrayWidth(NSUInteger n) { return n ? n * kSwipeBtnW + (n + 1) * kSwipeGap : 0; }
+static CGFloat CRXSTrayWidth(NSUInteger n) { return n ? n * kSwipeBtnW + (n - 1) * kSwipeGap + kSwipeEdge + kSwipeGap : 0; }
 
 - (UIView *)trayFor:(NSArray<NSDictionary *> *)acts tag:(NSInteger)tag {
     UIView *old = [self viewWithTag:tag];
@@ -197,19 +197,22 @@ static CGFloat CRXSTrayWidth(NSUInteger n) { return n ? n * kSwipeBtnW + (n + 1)
     st.axis = UILayoutConstraintAxisHorizontal;
     st.distribution = UIStackViewDistributionFillEqually;
     st.spacing = kSwipeGap;
-    st.layoutMargins = UIEdgeInsetsMake(4, kSwipeGap, 4, kSwipeGap);
+    // bên phải: chừa lề phải bằng lề nội dung; bên trái: chừa lề trái
+    st.layoutMargins = tag == 7701 ? UIEdgeInsetsMake(kSwipeVPad, kSwipeGap, kSwipeVPad, kSwipeEdge)
+                                   : UIEdgeInsetsMake(kSwipeVPad, kSwipeEdge, kSwipeVPad, kSwipeGap);
     st.layoutMarginsRelativeArrangement = YES;
     __weak typeof(self) ws = self;
     for (NSDictionary *a in acts) {
         UIButtonConfiguration *cf = [UIButtonConfiguration filledButtonConfiguration];
         cf.baseBackgroundColor = a[@"c"];
         cf.baseForegroundColor = a[@"fg"] ?: UIColor.whiteColor;
-        cf.image = [UIImage systemImageNamed:a[@"i"] withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightSemibold]];
+        cf.image = [UIImage systemImageNamed:a[@"i"] withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightSemibold]];
         cf.imagePlacement = NSDirectionalRectEdgeTop;
         cf.imagePadding = 3;
-        cf.cornerStyle = UIButtonConfigurationCornerStyleLarge;
-        cf.contentInsets = NSDirectionalEdgeInsetsMake(4, 2, 4, 2);
-        NSAttributedString *t = [[NSAttributedString alloc] initWithString:a[@"t"] attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold]}];
+        cf.cornerStyle = UIButtonConfigurationCornerStyleMedium;
+        cf.contentInsets = NSDirectionalEdgeInsetsMake(2, 1, 2, 1);
+        cf.titleLineBreakMode = NSLineBreakByClipping;
+        NSAttributedString *t = [[NSAttributedString alloc] initWithString:a[@"t"] attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:10 weight:UIFontWeightSemibold]}];
         cf.attributedTitle = [[NSAttributedString alloc] initWithAttributedString:t];
         void (^h)(void) = a[@"h"];
         UIButton *b = [UIButton buttonWithConfiguration:cf primaryAction:[UIAction actionWithHandler:^(UIAction *x) {
@@ -1508,13 +1511,11 @@ static UIImage *CRXSChipIcon(UIImage *img) {
     NSTimeInterval span = self.rangeStart ? [self.rangeEnd timeIntervalSinceDate:self.rangeStart] : 0;
     c.selected = (span > 0 && span <= 90000) ? self.rangeStart : nil;   // chỉ đánh dấu khi đang lọc đúng 1 ngày
     __weak typeof(self) ws = self;
-    c.onPick = ^(NSDate *day) {
-        if (!day) { [ws applyRangeFrom:nil to:nil kind:0 title:nil]; return; }
-        [ws filterUnit:NSCalendarUnitDay containing:day];
+    c.onRange = ^(NSDate *start, NSDate *end, NSInteger kind, NSString *title) {
+        [ws applyRangeFrom:start to:end kind:start ? kind : 0 title:title];
     };
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:c];
-    nav.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.mediumDetent,
-                                                 UISheetPresentationControllerDetent.largeDetent];
+    nav.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.largeDetent];
     nav.sheetPresentationController.prefersGrabberVisible = YES;
     [self presentViewController:nav animated:YES completion:nil];
 }
