@@ -6,6 +6,9 @@
 #import "CRXSBackup.h"
 #import <AudioToolbox/AudioToolbox.h>
 #include <glob.h>
+#include <spawn.h>
+#include <sys/wait.h>
+extern char **environ;
 #include <sqlite3.h>
 #import <Contacts/Contacts.h>
 #include <math.h>
@@ -80,6 +83,48 @@ static void CRXSRecPreviewCB(CFNotificationCenterRef c, void *o, CFStringRef n, 
     return s;
 }
 
+#pragma mark - Tự nạp lại tweak vào dịch vụ âm thanh sau khi khởi động lại / jailbreak lại
+
+static _Atomic int gAliveMS, gAliveAMX;
+static void CRXSAliveCB(CFNotificationCenterRef c, void *o, CFStringRef n, const void *obj, CFDictionaryRef u) {
+    if (CFStringHasSuffix(n, CFSTR("mediaserverd"))) gAliveMS = 1; else gAliveAMX = 1;
+}
+
+static void CRXSKillDaemon(const char *name) {
+    const char *paths[] = { "/var/jb/usr/bin/killall", "/usr/bin/killall" };
+    for (int i = 0; i < 2; i++) {
+        if (access(paths[i], X_OK) != 0) continue;
+        pid_t pid; const char *argv[] = { "killall", "-9", name, NULL };
+        if (posix_spawn(&pid, paths[i], NULL, NULL, (char **)argv, environ) == 0) {
+            int st; waitpid(pid, &st, 0);
+            CRXSLog(@"khởi động lại %s để nạp tweak", name);
+            return;
+        }
+    }
+}
+
+// Dịch vụ âm thanh có thể khởi động trước khi tweak được nạp (máy sập nguồn, jailbreak lại):
+// khi đó không ghi được cuộc gọi SIM. Hỏi thử; ai không trả lời thì khởi động lại (chỉ khi không có cuộc gọi).
+- (void)checkDaemonsAttempt:(int)attempt {
+    gAliveMS = gAliveAMX = 0;
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.htpn.crxs.ping"), NULL, NULL, true);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        BOOL ms = gAliveMS, amx = gAliveAMX;
+        CRXSLog(@"kiểm tra dịch vụ âm thanh: mediaserverd %@, audiomxd %@", ms ? @"đã nạp" : @"CHƯA nạp", amx ? @"đã nạp" : @"CHƯA nạp");
+        if (ms && amx) return;
+        if (self.observer.calls.count) {   // đang gọi: để sau
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self checkDaemonsAttempt:attempt]; });
+            return;
+        }
+        if (attempt >= 2) { CRXSLog(@"dịch vụ âm thanh vẫn chưa trả lời sau 2 lần, bỏ qua"); return; }
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            if (!ms) CRXSKillDaemon("mediaserverd");
+            if (!amx) CRXSKillDaemon("audiomxd");
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 12 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self checkDaemonsAttempt:attempt + 1]; });
+        });
+    });
+}
+
 - (void)start {
     self.calls = [NSMutableDictionary dictionary];
     self.work = dispatch_queue_create("com.htpn.crxs.mixer", DISPATCH_QUEUE_SERIAL);
@@ -97,6 +142,11 @@ static void CRXSRecPreviewCB(CFNotificationCenterRef c, void *o, CFStringRef n, 
         [self.observer setDelegate:self queue:dispatch_get_main_queue()];
         CRXSLog(@"SpringBoard controller sẵn sàng");
     });
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, CRXSAliveCB, CFSTR("com.htpn.crxs.alive.mediaserverd"),
+                                    NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, CRXSAliveCB, CFSTR("com.htpn.crxs.alive.audiomxd"),
+                                    NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self checkDaemonsAttempt:0]; });
     // Đồng bộ filter với danh sách nguồn (gói cập nhật có thể ghi đè file filter)
     CRXSWriteFilter(CRXSSources(CRXSPrefs()));
     // Dọn dẹp định kỳ khi SpringBoard khởi động

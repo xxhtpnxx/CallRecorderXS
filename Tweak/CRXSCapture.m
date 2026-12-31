@@ -368,8 +368,19 @@ static void CRXSStopSession(void) {
 static void CRXSOnStart(CFNotificationCenterRef c, void *o, CFStringRef n, const void *obj, CFDictionaryRef u) { CRXSStartSession(); }
 static void CRXSOnStop(CFNotificationCenterRef c, void *o, CFStringRef n, const void *obj, CFDictionaryRef u) { CRXSStopSession(); }
 
+// SpringBoard hỏi "đã nạp tweak chưa?" -> dịch vụ âm thanh trả lời
+static void CRXSOnPing(CFNotificationCenterRef c, void *o, CFStringRef n, const void *obj, CFDictionaryRef u) {
+    NSString *name = [@"com.htpn.crxs.alive." stringByAppendingString:NSProcessInfo.processInfo.processName];
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), (__bridge CFStringRef)name, NULL, NULL, true);
+}
+
 void CRXSCaptureInit(BOOL isDaemon, NSString *bundleID) {
     gIsDaemon = isDaemon;
+    if (isDaemon) {
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, CRXSOnPing, CFSTR("com.htpn.crxs.ping"),
+                                        NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+        CRXSOnPing(NULL, NULL, NULL, NULL, NULL);
+    }
     gQ = dispatch_queue_create("com.htpn.crxs.capture", DISPATCH_QUEUE_SERIAL);
     CFNotificationCenterRef dc = CFNotificationCenterGetDarwinNotifyCenter();
     NSString *startName = isDaemon ? @CRXS_N_START_TEL
